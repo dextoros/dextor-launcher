@@ -24,10 +24,13 @@ public class WindowsHostProbeTests
 
         result.Should().BeTrue();
         commands.Should().HaveCount(2);
-        commands[0].FileName.Should().Be("dism.exe");
+        // Full paths under the real system directory: this runs elevated, and a bare name
+        // would be looked for beside the launcher first.
+        commands[0].FileName.Should().Be(System.IO.Path.Combine(System.Environment.SystemDirectory, "dism.exe"));
+        commands.Should().OnlyContain(command => !command.UseShellExecute && System.IO.File.Exists(command.FileName));
         commands[0].Arguments.Should().Contain("/FeatureName:HypervisorPlatform");
         commands[0].Arguments.Should().NotContain("Microsoft-Hyper-V");
-        commands[1].FileName.Should().Be("bcdedit.exe");
+        commands[1].FileName.Should().Be(System.IO.Path.Combine(System.Environment.SystemDirectory, "bcdedit.exe"));
         commands[1].Arguments.Should().Be("/set hypervisorlaunchtype auto");
     }
 

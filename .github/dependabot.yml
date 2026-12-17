@@ -1,0 +1,17 @@
+# This repository is a published copy: dependencies are updated in our own tree and arrive here
+# with the next release, so no version-update pull requests are opened (limit 0). The entries
+# still tell Dependabot what to watch - NuGet packages and the actions the workflows are pinned
+# to - for security alerts, and for security updates where those are switched on.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0

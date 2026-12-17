@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WixStdBA strings for DexTor OS Setup, vi-vn. Loaded by the BA for Windows UI language 1066; English is thm.en-us.wxl. -->
+<WixLocalization Culture="vi-VN" Language="1066" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="Cài đặt [WixBundleName]" />
+  <String Id="Title" Value="[WixBundleName]" />
+  <String Id="CheckingForUpdatesLabel" Value="Đang kiểm tra bản cập nhật" />
+  <String Id="UpdateButton" Value="&amp;Cập nhật lên phiên bản [WixStdBAUpdateAvailable]" />
+  <String Id="InstallHeader" Value="Chào mừng" />
+  <String Id="InstallMessage" Value="Trình cài đặt sẽ cài DexTor Launcher - ứng dụng tạo ổ USB chứa DexTor OS và khởi động nó. Bản thân DexTor OS không được cài lên máy tính này." />
+  <String Id="InstallMessageOptions" Value="Trình cài đặt sẽ cài [WixBundleName] lên máy tính của bạn. Bấm Cài đặt để tiếp tục, Tùy chọn để thiết lập tùy chọn cài đặt, hoặc Hủy để thoát." />
+  <String Id="InstallVersion" Value="Phiên bản [WixBundleVersion]" />
+  <String Id="ConfirmCancelMessage" Value="Bạn có chắc muốn hủy không?" />
+  <String Id="DesktopShortcut" Value="Tạo lối tắt trên màn hình nền" />
+  <String Id="BadgeBeta" Value="BETA" />
+  <String Id="ProgressMessage" Value="Hãy để cửa sổ này mở cho đến khi cài đặt hoàn tất." />
+  <String Id="ProgressWorking" Value="Đang cài đặt..." />
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Phiên bản trước" />
+  <String Id="HelpHeader" Value="Trợ giúp cài đặt" />
+  <String Id="HelpText" Value="/install | /repair | /uninstall | /layout [thư mục] - cài đặt, sửa chữa, gỡ cài đặt hoặc&#xA;   tạo bản sao cục bộ đầy đủ của gói trong thư mục. Mặc định là cài đặt.&#xA;&#xA;/passive | /quiet - hiển thị giao diện tối thiểu không có lời nhắc, hoặc không hiển thị&#xA;   giao diện và lời nhắc. Mặc định hiển thị giao diện và mọi lời nhắc.&#xA;&#xA;/norestart   - ngăn mọi lần khởi động lại. Mặc định giao diện sẽ hỏi trước khi khởi động lại.&#xA;/log log.txt - ghi nhật ký vào tệp chỉ định. Mặc định tệp nhật ký được tạo trong %TEMP%." />
+  <String Id="HelpCloseButton" Value="Đó&amp;ng" />
+  <String Id="InstallLicenseLinkText" Value="Khi bấm Cài đặt, bạn chấp nhận &lt;a href=&quot;#&quot;&gt;điều khoản cấp phép&lt;/a&gt; của [WixBundleName]." />
+  <String Id="InstallOptionsButton" Value="&amp;Tùy chọn" />
+  <String Id="InstallInstallButton" Value="&amp;Cài đặt" />
+  <String Id="InstallCancelButton" Value="&amp;Hủy" />
+  <String Id="OptionsHeader" Value="Tùy chọn cài đặt" />
+  <String Id="OptionsLocationLabel" Value="Vị trí cài đặt:" />
+  <String Id="OptionsBrowseButton" Value="&amp;Duyệt" />
+  <String Id="OptionsOkButton" Value="&amp;OK" />
+  <String Id="OptionsCancelButton" Value="&amp;Hủy" />
+  <String Id="ProgressHeader" Value="Tiến trình cài đặt" />
+  <String Id="ProgressLabel" Value="Đang xử lý:" />
+  <String Id="OverallProgressPackageText" Value="Đang khởi tạo..." />
+  <String Id="ProgressCancelButton" Value="&amp;Hủy" />
+  <String Id="ModifyHeader" Value="Sửa đổi cài đặt" />
+  <String Id="ModifyRepairButton" Value="&amp;Sửa chữa" />
+  <String Id="ModifyUninstallButton" Value="&amp;Gỡ cài đặt" />
+  <String Id="ModifyCancelButton" Value="&amp;Hủy" />
+  <String Id="SuccessHeader" Value="Cài đặt thành công" />
+  <String Id="SuccessCacheHeader" Value="Lưu bộ nhớ đệm thành công" />
+  <String Id="SuccessInstallHeader" Value="Cài đặt hoàn tất thành công" />
+  <String Id="SuccessLayoutHeader" Value="Tạo bản sao cục bộ thành công" />
+  <String Id="SuccessModifyHeader" Value="Sửa đổi hoàn tất thành công" />
+  <String Id="SuccessRepairHeader" Value="Sửa chữa hoàn tất thành công" />
+  <String Id="SuccessUninstallHeader" Value="Gỡ cài đặt hoàn tất thành công" />
+  <String Id="SuccessUnsafeUninstallHeader" Value="Gỡ cài đặt hoàn tất thành công" />
+  <String Id="SuccessLaunchButton" Value="▶  &amp;Khởi chạy" />
+  <String Id="SuccessRestartText" Value="Bạn phải khởi động lại máy tính trước khi có thể sử dụng phần mềm." />
+  <String Id="SuccessUninstallRestartText" Value="Bạn phải khởi động lại máy tính để hoàn tất việc gỡ bỏ phần mềm." />
+  <String Id="SuccessRestartButton" Value="&amp;Khởi động lại" />
+  <String Id="SuccessCloseButton" Value="Đó&amp;ng" />
+  <String Id="FailureHeader" Value="Cài đặt thất bại" />
+  <String Id="FailureCacheHeader" Value="Lưu bộ nhớ đệm thất bại" />
+  <String Id="FailureInstallHeader" Value="Cài đặt thất bại" />
+  <String Id="FailureLayoutHeader" Value="Tạo bản sao cục bộ thất bại" />
+  <String Id="FailureModifyHeader" Value="Sửa đổi thất bại" />
+  <String Id="FailureRepairHeader" Value="Sửa chữa thất bại" />
+  <String Id="FailureUninstallHeader" Value="Gỡ cài đặt thất bại" />
+  <String Id="FailureUnsafeUninstallHeader" Value="Gỡ cài đặt thất bại" />
+  <String Id="FailureHyperlinkLogText" Value="Cài đặt thất bại do một hoặc nhiều sự cố. Hãy khắc phục sự cố rồi chạy lại trình cài đặt. Để biết thêm thông tin, hãy xem &lt;a href=&quot;#&quot;&gt;tệp nhật ký&lt;/a&gt;." />
+  <String Id="FailureRestartText" Value="Bạn phải khởi động lại máy tính để hoàn tất việc khôi phục trạng thái trước của phần mềm." />
+  <String Id="FailureRestartButton" Value="&amp;Khởi động lại" />
+  <String Id="FailureCloseButton" Value="Đó&amp;ng" />
+  <String Id="FilesInUseTitle" Value="Tệp đang được sử dụng" />
+  <String Id="FilesInUseLabel" Value="Các ứng dụng sau đang dùng những tệp cần được cập nhật:" />
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="Đóng các ứn&amp;g dụng." />
+  <String Id="FilesInUseCloseRadioButton" Value="Đóng các ứn&amp;g dụng và thử khởi động lại chúng." />
+  <String Id="FilesInUseDontCloseRadioButton" Value="&amp;Không đóng ứng dụng. Sẽ cần khởi động lại máy." />
+  <String Id="FilesInUseRetryButton" Value="Thử &amp;lại" />
+  <String Id="FilesInUseIgnoreButton" Value="&amp;Bỏ qua" />
+  <String Id="FilesInUseExitButton" Value="&amp;Thoát" />
+  <String Id="SuccessInstalledText" Value="DexTor Launcher đã được cài đặt." />
+  <String Id="SuccessInstalledShortcutText" Value="DexTor Launcher đã được cài đặt. Đã thêm lối tắt vào màn hình nền." />
+  <String Id="SuccessReadyText" Value="Đã xong. Hãy mở trình khởi chạy để tạo ổ USB chứa DexTor OS." />
+</WixLocalization>

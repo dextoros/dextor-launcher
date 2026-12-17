@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 
 using DexTor.Contracts;
+using DexTor.Release;
 
 namespace DexTor.Provisioner;
 
@@ -36,18 +37,8 @@ public sealed class PowerShellPhysicalDiskInventory : IPhysicalDiskInventory
             "CapacityBytes=[long]$d.Size;BusType=$d.BusType.ToString();FriendlyName=[string]$d.FriendlyName;" +
             "IsBoot=[bool]$d.IsBoot;IsSystem=[bool]$d.IsSystem;IsReadOnly=[bool]$d.IsReadOnly;IsOffline=[bool]$d.IsOffline}" +
             "|ConvertTo-Json -Compress";
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-        var startInfo = new ProcessStartInfo("powershell.exe")
-        {
-            Arguments = $"-NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-
-        using var process = Process.Start(startInfo);
+        // The only thing put into the command is the disk number, an integer.
+        using var process = Process.Start(SystemTools.PowerShellCommand(command));
         if (process is null)
         {
             return null;
@@ -71,16 +62,23 @@ public sealed class DiskPartExecutor : IDiskPartExecutor
         string script,
         CancellationToken cancellationToken = default)
     {
-        var scriptPath = Path.Combine(Path.GetTempPath(), $"dextor-diskpart-{Guid.NewGuid():N}.txt");
+        // Not %TEMP%: for this process that is still the user's own folder, where the script
+        // could be replaced before diskpart reads it. See ProtectedScriptFile.
+        ProtectedScriptFile scriptFile;
         try
         {
-            await File.WriteAllTextAsync(scriptPath, script, Encoding.ASCII, cancellationToken).ConfigureAwait(false);
-            var diskPartPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.System),
-                "diskpart.exe");
-            var startInfo = new ProcessStartInfo(diskPartPath)
+            scriptFile = ProtectedScriptFile.Create(script);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return (false, $"The diskpart script could not be placed in a protected folder: {exception.Message}");
+        }
+
+        using (scriptFile)
+        {
+            var startInfo = new ProcessStartInfo(SystemTools.DiskPart)
             {
-                Arguments = $"/s \"{scriptPath}\"",
+                Arguments = $"/s \"{scriptFile.Path}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
@@ -101,17 +99,6 @@ public sealed class DiskPartExecutor : IDiskPartExecutor
             var error = await errorTask.ConfigureAwait(false);
             return (process.ExitCode == 0, string.IsNullOrWhiteSpace(error) ? output : error);
         }
-        finally
-        {
-            try
-            {
-                File.Delete(scriptPath);
-            }
-            catch
-            {
-                // A stale command file contains no secrets and is never reused.
-            }
-        }
     }
 }
 
@@ -130,17 +117,8 @@ public sealed class PowerShellDataVolumeLocator : IDataVolumeLocator
         // partition numbering is Windows' own bookkeeping.
         var command = $"$ProgressPreference='SilentlyContinue';$p=Get-Partition -DiskNumber {diskNumber} -ErrorAction Stop|Where-Object {{$_.Offset -eq {partitionOffsetBytes}}}|Select-Object -First 1;" +
             @"if($p){$p.AccessPaths|Where-Object {$_ -like '\\?\Volume*'}|Select-Object -First 1}";
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-        var startInfo = new ProcessStartInfo("powershell.exe")
-        {
-            Arguments = $"-NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        using var process = Process.Start(startInfo);
+        // Two integers - the disk number and the partition offset - and nothing else.
+        using var process = Process.Start(SystemTools.PowerShellCommand(command));
         if (process is null) return null;
         var output = await process.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
         await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
@@ -164,8 +142,14 @@ public sealed class HybridUsbProvisioner(
     Action<UsbProvisioningStage>? stageChanged = null,
     IDataVolumeLocator? volumeLocator = null,
     Action<UsbProvisioningStage, long, long>? bytesChanged = null,
-    IVolumeLocker? volumeLocker = null)
+    IVolumeLocker? volumeLocker = null,
+    Action<UsbProvisioningJournalEntry>? journal = null,
+    ImageSigningKey? signingKey = null,
+    string? storageBackupRoot = null)
 {
+    // The release key, unless a test supplies its own; nothing in the product does.
+    private readonly ImageSigningKey _signingKey = signingKey ?? ImageSigningKey.Release;
+
     private readonly IDataVolumeLocator _volumeLocator = volumeLocator ?? new PowerShellDataVolumeLocator();
     private readonly IVolumeLocker _volumeLocker = volumeLocker ?? new WindowsVolumeLocker();
 
@@ -213,6 +197,8 @@ public sealed class HybridUsbProvisioner(
         CancellationToken cancellationToken = default)
     {
         var diskChanged = false;
+        // Set only once the stick has been marked ready after a verified restore.
+        string? confirmedRestoreSha256 = null;
         _journalRequest = request;
         // The first line says which build wrote the journal. No user name: the privacy
         // policy says none is collected, and a failure is diagnosed without it.
@@ -232,8 +218,22 @@ public sealed class HybridUsbProvisioner(
             }
 
             UsbProvisioningPlanner.ValidateRequest(request, actualDisk);
-            var payload = ValidateAllPayloadBeforeDiskChange(request, BytesFor(UsbProvisioningStage.Validating));
+            // Opened once, proven to be the image the release key's signed statement describes,
+            // and held until the end: everything below reads this handle, never the path again.
+            using var image = VerifiedImage.Open(
+                request.SystemImagePath,
+                request.SystemImageStatement,
+                request.SystemImageSignature,
+                request.ExpectedSystemImageSha256,
+                _signingKey,
+                BytesFor(UsbProvisioningStage.Validating),
+                cancellationToken);
+            var payload = InspectVerifiedImage(image);
             ValidateCapacityForPayload(request, actualDisk, payload);
+            // An update or a recovery: the copy of Secure Storage is checked here, in full,
+            // and held open - nothing is erased for a copy that could not be put back.
+            using var keptStorage = OpenKeptStorage(request, actualDisk, payload, cancellationToken);
+            if (keptStorage is not null) SaveJournal(request, "storage-backup-verified");
             // The hybrid image lays out its partition table in 512-byte sectors. A stick
             // that presents 4096-byte sectors refuses those writes with an error that names
             // nothing, after the disk has been touched; it is refused here instead, before.
@@ -314,15 +314,20 @@ public sealed class HybridUsbProvisioner(
             Enter(UsbProvisioningStage.WritingSystemImage);
             // Only written here; it is read back with the copy for Windows at the end, so all
             // writing comes first and all checking after (one counter each on step 5).
-            var imageLength = new FileInfo(request.SystemImagePath).Length;
+            var imageLength = image.Length;
             var reportWrite = BytesFor(UsbProvisioningStage.WritingSystemImage);
-            Task<HybridGptLayout> WriteImageAsync() => hybridDiskWriter.WriteAsync(
-                request.SystemImagePath,
-                actualDisk.DiskNumber,
-                actualDisk.CapacityBytes,
-                reportWrite is null ? null : new InlineProgress<long>(done => reportWrite(done, imageLength)),
-                verify: false,
-                cancellationToken: cancellationToken);
+            async Task<HybridGptLayout> WriteImageAsync()
+            {
+                await using var source = image.OpenStream();
+                return await hybridDiskWriter.WriteAsync(
+                    source,
+                    actualDisk.DiskNumber,
+                    actualDisk.CapacityBytes,
+                    reportWrite is null ? null : new InlineProgress<long>(done => reportWrite(done, imageLength)),
+                    verify: false,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
             HybridGptLayout layout;
             try
             {
@@ -379,32 +384,55 @@ public sealed class HybridUsbProvisioner(
                 checked((long)layout.DataPartitionFirstLba * HybridGptDiskWriter.SectorSize),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             await WaitForDataVolumeAsync(dataRoot, cancellationToken: cancellationToken).ConfigureAwait(false);
-            CopyPayload(request, dataRoot, Enter, cancellationToken, BytesFor(UsbProvisioningStage.CopyingWindowsImage),
+            CopyPayload(request, image, dataRoot, Enter, cancellationToken, BytesFor(UsbProvisioningStage.CopyingWindowsImage),
                 BytesFor(UsbProvisioningStage.CreatingPrivateStorage));
-            SaveJournal(request, "verifying-usb");
-            Enter(UsbProvisioningStage.Verifying);
-            // One check of everything written, read from the stick itself: the raw boot image
-            // first, then the copy for Windows - twice the image size on one counter.
-            var reportCheck = BytesFor(UsbProvisioningStage.Verifying);
-            await hybridDiskWriter.VerifyAsync(
-                request.SystemImagePath,
-                actualDisk.DiskNumber,
-                reportCheck is null ? null : new InlineProgress<long>(done => reportCheck(done, imageLength * 2)),
-                cancellationToken).ConfigureAwait(false);
-            var verification = UsbPayloadVerifier.Verify(
+            // Restore, read-back, the check of everything written, and only then "ready" -
+            // in that order, in one place (StorageRestorer.RestoreVerifyAndMarkReadyAsync).
+            var (verification, restoredSha256) = await StorageRestorer.RestoreVerifyAndMarkReadyAsync(
+                request,
                 dataRoot,
-                request.ExpectedSystemImageSha256,
-                request.DataImageSizeBytes,
-                reportCheck is null ? null : (done, _) => reportCheck(imageLength + done, imageLength * 2),
-                cancellationToken);
-            var finalDisk = await diskInventory.GetAsync(request.Device.DiskNumber, cancellationToken).ConfigureAwait(false);
-            if (finalDisk is null)
-            {
-                throw new IOException("The USB was disconnected during final verification.");
-            }
+                keptStorage,
+                async () =>
+                {
+                    if (keptStorage is not null) SaveJournal(request, "storage-restored");
+                    SaveJournal(request, "verifying-usb");
+                    Enter(UsbProvisioningStage.Verifying);
+                    // One check of everything written, read from the stick itself: the raw boot image
+                    // first, then the copy for Windows - twice the image size on one counter.
+                    var reportCheck = BytesFor(UsbProvisioningStage.Verifying);
+                    // The image is hashed again while it is compared, and the copy for Windows is held
+                    // to the same signed digest - the one computed here, not the one the request names.
+                    await using (var written = image.OpenStream())
+                    {
+                        await hybridDiskWriter.VerifyAsync(
+                            written,
+                            actualDisk.DiskNumber,
+                            image.Sha256,
+                            reportCheck is null ? null : new InlineProgress<long>(done => reportCheck(done, imageLength * 2)),
+                            cancellationToken).ConfigureAwait(false);
+                    }
 
-            UsbProvisioningPlanner.ValidateRequest(request, finalDisk);
-            UsbPayloadVerifier.MarkReady(dataRoot, request.RequestId, verification);
+                    var checkedPayload = UsbPayloadVerifier.Verify(
+                        dataRoot,
+                        Convert.ToHexString(image.Sha256),
+                        request.DataImageSizeBytes,
+                        reportCheck is null ? null : (done, _) => reportCheck(imageLength + done, imageLength * 2),
+                        cancellationToken);
+                    var finalDisk = await diskInventory.GetAsync(request.Device.DiskNumber, cancellationToken).ConfigureAwait(false);
+                    if (finalDisk is null)
+                    {
+                        throw new IOException("The USB was disconnected during final verification.");
+                    }
+
+                    UsbProvisioningPlanner.ValidateRequest(request, finalDisk);
+                    return checkedPayload;
+                },
+                Enter,
+                BytesFor(UsbProvisioningStage.RestoringPrivateStorage),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            // From here the stick says "ready" and names the copy its storage came from: whatever
+            // fails below, the result still carries the hash, so the copy is known to be redundant.
+            confirmedRestoreSha256 = restoredSha256;
             HideServiceDirectory(dataRoot);
 
             // Only now, with the drive complete and its service folder hidden, does it get
@@ -416,7 +444,8 @@ public sealed class HybridUsbProvisioner(
                 return new UsbProvisioningResult(
                     request.RequestId,
                     UsbProvisioningStatus.InterruptedAfterDiskChange,
-                    "The DexTor USB was written and verified, but Windows did not give it a drive letter. Reconnect the USB.");
+                    "The DexTor USB was written and verified, but Windows did not give it a drive letter. Reconnect the USB.",
+                    RestoredStorageSha256: confirmedRestoreSha256);
             }
 
             var letterRoot = $"{plan.DataDriveLetter}:\\";
@@ -430,7 +459,8 @@ public sealed class HybridUsbProvisioner(
                 letterRoot,
                 Rebase(verification.SystemImagePath, dataRoot, letterRoot),
                 Rebase(verification.DataImagePath, dataRoot, letterRoot),
-                verification.SystemImageSha256);
+                verification.SystemImageSha256,
+                RestoredStorageSha256: confirmedRestoreSha256);
         }
         catch (OperationCanceledException)
         {
@@ -440,19 +470,29 @@ public sealed class HybridUsbProvisioner(
                 diskChanged
                     ? UsbProvisioningStatus.InterruptedAfterDiskChange
                     : UsbProvisioningStatus.FailedBeforeDiskChange,
-                "USB creation was cancelled.");
+                "USB creation was cancelled.",
+                RestoredStorageSha256: confirmedRestoreSha256,
+                DiskUnchanged: !diskChanged);
         }
         catch (Exception exception)
         {
             // Before reporting, ask what the device is doing now. "The device is not
             // ready." on its own tells the operator nothing they can act on; whether the
             // stick is gone, still there, or swapped for another one does.
-            var failure = exception is LiveImageBootAssetException
-                ? UsbProvisioningFailure.LiveImageBootAssets
-                : UsbFailureClassifier.Classify(
+            var failure = ClassifyByKind(exception)
+                ?? UsbFailureClassifier.Classify(
                     await ProbeQuietlyAsync(request, cancellationToken).ConfigureAwait(false),
                     exception);
             SaveJournal(request, diskChanged ? "interrupted:error" : "failed-before-disk-change", $"{failure} at {_stage}: {Describe(exception)}");
+            if (diskChanged && exception is ImageAuthenticityException)
+            {
+                // What reached the stick is not known to be the signed image. Its partition table
+                // is replaced with an empty one, so the stick is not left looking like DexTor OS.
+                SaveJournal(request, hybridDiskWriter.TryResetPartitionTable(request.Device.DiskNumber)
+                    ? "unverified-image:layout-reset"
+                    : "unverified-image:layout-reset-unavailable");
+            }
+
             return new UsbProvisioningResult(
                 request.RequestId,
                 diskChanged
@@ -461,8 +501,48 @@ public sealed class HybridUsbProvisioner(
                 UsbFailureClassifier.Describe(failure, $"{exception.Message} ({_stage})"),
                 Failure: failure,
                 Diagnostic: $"{failure} at {_stage}: {Describe(exception)}",
-                FailureOffsetBytes: UsbFailureClassifier.FindDiskWrite(exception)?.Offset);
+                FailureOffsetBytes: UsbFailureClassifier.FindDiskWrite(exception)?.Offset,
+                RestoredStorageSha256: confirmedRestoreSha256,
+                DiskUnchanged: !diskChanged);
         }
+    }
+
+    /// <summary>
+    /// The failures that are known by what was thrown, whatever the device is doing; null
+    /// for everything that is classified by asking the device.
+    /// </summary>
+    internal static UsbProvisioningFailure? ClassifyByKind(Exception exception) => exception switch
+    {
+        LiveImageBootAssetException => UsbProvisioningFailure.LiveImageBootAssets,
+        ImageAuthenticityException => UsbProvisioningFailure.ImageNotAuthentic,
+        StorageRestoreException => UsbProvisioningFailure.StorageRestoreFailed,
+        StorageBackupException => UsbProvisioningFailure.StorageBackupInvalid,
+        StorageDoesNotFitException => UsbProvisioningFailure.StorageDoesNotFit,
+        _ => null
+    };
+
+    /// <summary>
+    /// The verified copy of Secure Storage this request keeps, or null for a new stick. Refuses
+    /// a storage that does not fit beside the new image - before the disk is changed.
+    /// </summary>
+    private RestorableStorage? OpenKeptStorage(
+        UsbProvisioningRequest request,
+        PhysicalDiskSnapshot disk,
+        IsoBootPayloadInfo payload,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.StorageBackupManifestPath)
+            && string.IsNullOrWhiteSpace(request.StorageBackupManifestSha256))
+        {
+            return null;
+        }
+
+        if (!UsbProvisioningCapacity.FitsDataImageSize(disk.CapacityBytes, payload.IsoSizeBytes, request.DataImageSizeBytes))
+        {
+            throw new StorageDoesNotFitException();
+        }
+
+        return StorageRestorer.Open(request, storageBackupRoot, BytesFor(UsbProvisioningStage.Validating), cancellationToken);
     }
 
     /// <summary>
@@ -524,14 +604,6 @@ public sealed class HybridUsbProvisioner(
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
             .FirstOrDefault()?.InformationalVersion ?? "unknown").Split('+')[0];
-
-    /// <summary>Where each creation attempt records its steps and the raw diskpart output.</summary>
-    /// <remarks>
-    /// The launcher passes its own folder: the elevated process may run as another
-    /// account - an administrator who typed their password into the prompt - whose
-    /// temporary folder the person at the screen would never look in.
-    /// </remarks>
-    public static string JournalDirectory { get; set; } = DexTorStorage.Journal;
 
     /// <summary>How many times the new data partition is formatted before giving up.</summary>
     internal const int DataFormatAttempts = 4;
@@ -657,27 +729,16 @@ public sealed class HybridUsbProvisioner(
         }
     }
 
-    internal static IsoBootPayloadInfo ValidateAllPayloadBeforeDiskChange(
-        UsbProvisioningRequest request,
-        Action<long, long>? progress = null)
+    /// <summary>Checks the boot records and boot files of the held image, before any disk change.</summary>
+    internal static IsoBootPayloadInfo InspectVerifiedImage(VerifiedImage image)
     {
-        if (!File.Exists(request.SystemImagePath))
+        using (var records = image.OpenStream())
         {
-            throw new InvalidOperationException("The verified DexTor OS image is missing.");
+            HybridGptDiskWriter.ValidateHybridBootRecords(records);
         }
 
-        var imageHash = IsoBootPayloadExtractor.ComputeSha256(request.SystemImagePath, progress);
-        if (!string.Equals(imageHash, request.ExpectedSystemImageSha256, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("The DexTor OS image hash changed before USB creation.");
-        }
-
-        using (var image = File.OpenRead(request.SystemImagePath))
-        {
-            HybridGptDiskWriter.ValidateHybridBootRecords(image);
-        }
-
-        return IsoBootPayloadExtractor.Inspect(request.SystemImagePath);
+        using var iso = image.OpenStream();
+        return IsoBootPayloadExtractor.Inspect(iso);
     }
 
     private static void ValidateCapacityForPayload(
@@ -695,6 +756,7 @@ public sealed class HybridUsbProvisioner(
 
     private static void CopyPayload(
         UsbProvisioningRequest request,
+        VerifiedImage image,
         string dataRoot,
         Action<UsbProvisioningStage>? stageChanged,
         CancellationToken cancellationToken,
@@ -723,8 +785,12 @@ public sealed class HybridUsbProvisioner(
         // Written past the Windows cache, so each byte counted is on the stick. It is read
         // back, from the stick, by the final check - which gates the "ready" marker - and not
         // a second time here.
-        var imageLength = new FileInfo(request.SystemImagePath).Length;
-        UnbufferedFile.Copy(request.SystemImagePath, partialSystemImage, done => progress?.Invoke(done, imageLength), cancellationToken);
+        var imageLength = image.Length;
+        using (var source = image.OpenStream())
+        {
+            UnbufferedFile.Copy(source, partialSystemImage, done => progress?.Invoke(done, imageLength), cancellationToken);
+        }
+
         File.Move(partialSystemImage, finalSystemImage, true);
         var metadataDirectory = Path.Combine(dataRoot, "DEXTOR", "metadata");
         Directory.CreateDirectory(metadataDirectory);
@@ -735,7 +801,9 @@ public sealed class HybridUsbProvisioner(
                 state = "verifying",
                 format = 3,
                 requestId = request.RequestId,
-                systemImageSha256 = request.ExpectedSystemImageSha256,
+                // The digest computed here from the held file and stated by the signed release
+                // signature - not the text the request carried.
+                systemImageSha256 = Convert.ToHexStringLower(image.Sha256),
                 storageState = "storage_not_initialized"
             }));
     }
@@ -818,49 +886,36 @@ public sealed class HybridUsbProvisioner(
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
+    /// <summary>A refusal made here, before the first change to the disk - and said to be so.</summary>
     private static UsbProvisioningResult Rejected(UsbProvisioningRequest request, string message) =>
-        new(request.RequestId, UsbProvisioningStatus.Rejected, message);
+        new(request.RequestId, UsbProvisioningStatus.Rejected, message, DiskUnchanged: true);
 
-    private static void AppendJournalLine(UsbProvisioningRequest request, string line)
+    /// <summary>A line for the journal's log only.</summary>
+    /// <remarks>
+    /// The journal is not written here. This process is an administrator and the journal
+    /// belongs in the user's folder, where a planted link could send such a write anywhere;
+    /// each entry is handed to the launcher instead, which writes it with its own rights.
+    /// </remarks>
+    private void AppendJournalLine(UsbProvisioningRequest request, string line) =>
+        Report(new UsbProvisioningJournalEntry(DateTimeOffset.UtcNow, line));
+
+    /// <summary>A step: kept as the journal's last state and added to its log.</summary>
+    private void SaveJournal(UsbProvisioningRequest request, string state, string? diagnosticDetail = null) =>
+        Report(new UsbProvisioningJournalEntry(
+            DateTimeOffset.UtcNow,
+            string.IsNullOrWhiteSpace(diagnosticDetail) ? state : $"{state} {diagnosticDetail.ReplaceLineEndings(" ")}",
+            state,
+            diagnosticDetail));
+
+    private void Report(UsbProvisioningJournalEntry entry)
     {
         try
         {
-            Directory.CreateDirectory(JournalDirectory);
-            File.AppendAllText(Path.Combine(JournalDirectory, $"{request.RequestId:N}.log"), $"{DateTimeOffset.UtcNow:O} {line}{Environment.NewLine}");
+            journal?.Invoke(entry);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException)
         {
-            // Diagnostics only.
-        }
-    }
-
-    private static void SaveJournal(UsbProvisioningRequest request, string state, string? diagnosticDetail = null)
-    {
-        try
-        {
-            // The portable launcher leaves nothing outside the user's temporary folder,
-            // so the journal lives beside the image cache rather than in ProgramData.
-            var directory = JournalDirectory;
-            Directory.CreateDirectory(directory);
-            var now = DateTimeOffset.UtcNow;
-            File.WriteAllText(
-                Path.Combine(directory, $"{request.RequestId:N}.json"),
-                JsonSerializer.Serialize(new
-                {
-                    request.RequestId,
-                    state,
-                    diagnosticDetail,
-                    updatedUtc = now
-                }));
-            // The .json holds the last state; the .log keeps every step, so a failure can
-            // be read together with what led up to it.
-            File.AppendAllText(
-                Path.Combine(directory, $"{request.RequestId:N}.log"),
-                $"{now:O} {state}{(string.IsNullOrWhiteSpace(diagnosticDetail) ? string.Empty : " " + diagnosticDetail.ReplaceLineEndings(" "))}{Environment.NewLine}");
-        }
-        catch
-        {
-            // The operation result still reports the authoritative failure.
+            // Diagnostics only; the operation result still reports the authoritative failure.
         }
     }
 }

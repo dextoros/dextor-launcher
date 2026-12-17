@@ -27,6 +27,7 @@ public sealed class SessionFinalizationTests : IDisposable
     private readonly string _journalPath;
     private readonly string _dataImage;
     private readonly QemuStandIn _standIn;
+    private readonly SessionTrust _trust;
 
     /// <summary>Short stages, so escalation is exercised without waiting out real timers.</summary>
     private static readonly ShutdownPolicy FastPolicy = new(
@@ -59,6 +60,8 @@ public sealed class SessionFinalizationTests : IDisposable
             }));
 
         _standIn = QemuStandIn.Install(_runtime, _manifest);
+        // The stick as creation leaves it: the image's release signature beside the image.
+        _trust = FixtureTrust.SignStick(_usb);
     }
 
     /// <summary>
@@ -92,7 +95,8 @@ public sealed class SessionFinalizationTests : IDisposable
             policy ?? FastPolicy,
             flusher ?? new FakeVolumeFlusher(HostFlushResult.Succeeded),
             resolver ?? FakeDeviceResolver.Resolving(),
-            remover ?? new FakeDeviceRemover(DeviceRemovalResult.Removed));
+            remover ?? new FakeDeviceRemover(DeviceRemovalResult.Removed),
+            _trust);
 
     private JsonElement ReadJournal()
     {

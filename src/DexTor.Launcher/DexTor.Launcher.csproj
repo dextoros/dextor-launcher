@@ -7,6 +7,12 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>..\..\docs\favicon.ico</ApplicationIcon>
+    <!--
+      Off: with startup hooks on, .NET loads and runs whatever assembly the environment
+      variable DOTNET_STARTUP_HOOKS names, before Main. A user's environment can be set
+      without administrator rights, and the launcher's elevated copy would inherit it.
+    -->
+    <StartupHookSupport>false</StartupHookSupport>
   </PropertyGroup>
 
   <ItemGroup>
@@ -31,6 +37,8 @@
     <EmbeddedResource Include="Assets\wordmark.png" LogicalName="DexTor.Launcher.Assets.wordmark.png" />
     <EmbeddedResource Include="Assets\Fonts\*.ttf" LogicalName="DexTor.Launcher.Assets.Fonts.%(Filename)%(Extension)" />
     <None Include="Assets\Fonts\Inter-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Also inside the assembly: the portable launcher is one file that unpacks nothing, and the licence travels with the font. -->
+    <EmbeddedResource Include="Assets\Fonts\Inter-LICENSE.txt" LogicalName="DexTor.Launcher.Assets.Fonts.Inter-LICENSE.txt" />
     <Content Include="..\..\runtime\qemu-manifest.json" Link="runtime\qemu-manifest.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 

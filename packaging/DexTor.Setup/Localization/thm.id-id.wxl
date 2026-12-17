@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WixStdBA strings for DexTor OS Setup, id-id. Loaded by the BA for Windows UI language 1057; English is thm.en-us.wxl. -->
+<WixLocalization Culture="id-ID" Language="1057" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="Penyiapan [WixBundleName]" />
+  <String Id="Title" Value="[WixBundleName]" />
+  <String Id="CheckingForUpdatesLabel" Value="Memeriksa pembaruan" />
+  <String Id="UpdateButton" Value="&amp;Perbarui ke versi [WixStdBAUpdateAvailable]" />
+  <String Id="InstallHeader" Value="Selamat datang" />
+  <String Id="InstallMessage" Value="Penyiapan akan menginstal DexTor Launcher - aplikasi yang membuat drive USB berisi DexTor OS dan menjalankannya. DexTor OS sendiri tidak diinstal di komputer ini." />
+  <String Id="InstallMessageOptions" Value="Penyiapan akan menginstal [WixBundleName] di komputer Anda. Klik Instal untuk melanjutkan, Opsi untuk mengatur opsi penginstalan, atau Batal untuk keluar." />
+  <String Id="InstallVersion" Value="Versi [WixBundleVersion]" />
+  <String Id="ConfirmCancelMessage" Value="Yakin ingin membatalkan?" />
+  <String Id="DesktopShortcut" Value="Buat pintasan di desktop" />
+  <String Id="BadgeBeta" Value="BETA" />
+  <String Id="ProgressMessage" Value="Biarkan jendela ini tetap terbuka hingga penyiapan selesai." />
+  <String Id="ProgressWorking" Value="Menginstal..." />
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Versi sebelumnya" />
+  <String Id="HelpHeader" Value="Bantuan Penyiapan" />
+  <String Id="HelpText" Value="/install | /repair | /uninstall | /layout [directory] - menginstal, memperbaiki, menghapus instalan, atau&#xA;   membuat salinan lokal lengkap dari paket di direktori. Instal adalah opsi default.&#xA;&#xA;/passive | /quiet - menampilkan antarmuka minimal tanpa pertanyaan, atau tanpa antarmuka dan&#xA;   tanpa pertanyaan. Secara default antarmuka dan semua pertanyaan ditampilkan.&#xA;&#xA;/norestart   - mencegah upaya memulai ulang. Secara default antarmuka akan bertanya sebelum memulai ulang.&#xA;/log log.txt - menulis log ke file tertentu. Secara default file log dibuat di %TEMP%." />
+  <String Id="HelpCloseButton" Value="&amp;Tutup" />
+  <String Id="InstallLicenseLinkText" Value="Dengan mengklik Instal, Anda menerima &lt;a href=&quot;#&quot;&gt;ketentuan lisensi&lt;/a&gt; [WixBundleName]." />
+  <String Id="InstallOptionsButton" Value="&amp;Opsi" />
+  <String Id="InstallInstallButton" Value="&amp;Instal" />
+  <String Id="InstallCancelButton" Value="&amp;Batal" />
+  <String Id="OptionsHeader" Value="Opsi Penyiapan" />
+  <String Id="OptionsLocationLabel" Value="Lokasi instalasi:" />
+  <String Id="OptionsBrowseButton" Value="&amp;Telusuri" />
+  <String Id="OptionsOkButton" Value="&amp;OK" />
+  <String Id="OptionsCancelButton" Value="&amp;Batal" />
+  <String Id="ProgressHeader" Value="Kemajuan Penyiapan" />
+  <String Id="ProgressLabel" Value="Memproses:" />
+  <String Id="OverallProgressPackageText" Value="Memulai..." />
+  <String Id="ProgressCancelButton" Value="&amp;Batal" />
+  <String Id="ModifyHeader" Value="Ubah Penyiapan" />
+  <String Id="ModifyRepairButton" Value="&amp;Perbaiki" />
+  <String Id="ModifyUninstallButton" Value="&amp;Hapus Instalan" />
+  <String Id="ModifyCancelButton" Value="&amp;Batal" />
+  <String Id="SuccessHeader" Value="Penyiapan Berhasil" />
+  <String Id="SuccessCacheHeader" Value="Cache Berhasil Diselesaikan" />
+  <String Id="SuccessInstallHeader" Value="Penginstalan Berhasil Diselesaikan" />
+  <String Id="SuccessLayoutHeader" Value="Layout Berhasil Diselesaikan" />
+  <String Id="SuccessModifyHeader" Value="Perubahan Berhasil Diselesaikan" />
+  <String Id="SuccessRepairHeader" Value="Perbaikan Berhasil Diselesaikan" />
+  <String Id="SuccessUninstallHeader" Value="Penghapusan Instalan Berhasil Diselesaikan" />
+  <String Id="SuccessUnsafeUninstallHeader" Value="Penghapusan Instalan Berhasil Diselesaikan" />
+  <String Id="SuccessLaunchButton" Value="▶  &amp;Jalankan" />
+  <String Id="SuccessRestartText" Value="Anda harus memulai ulang komputer sebelum dapat menggunakan perangkat lunak ini." />
+  <String Id="SuccessUninstallRestartText" Value="Anda harus memulai ulang komputer untuk menyelesaikan penghapusan perangkat lunak ini." />
+  <String Id="SuccessRestartButton" Value="&amp;Mulai Ulang" />
+  <String Id="SuccessCloseButton" Value="&amp;Tutup" />
+  <String Id="FailureHeader" Value="Penyiapan Gagal" />
+  <String Id="FailureCacheHeader" Value="Cache Gagal" />
+  <String Id="FailureInstallHeader" Value="Penyiapan Gagal" />
+  <String Id="FailureLayoutHeader" Value="Layout Gagal" />
+  <String Id="FailureModifyHeader" Value="Perubahan Gagal" />
+  <String Id="FailureRepairHeader" Value="Perbaikan Gagal" />
+  <String Id="FailureUninstallHeader" Value="Penghapusan Instalan Gagal" />
+  <String Id="FailureUnsafeUninstallHeader" Value="Penghapusan Instalan Gagal" />
+  <String Id="FailureHyperlinkLogText" Value="Satu atau beberapa masalah menyebabkan penyiapan gagal. Perbaiki masalah tersebut, lalu coba lagi penyiapan. Untuk informasi selengkapnya, lihat &lt;a href=&quot;#&quot;&gt;file log&lt;/a&gt;." />
+  <String Id="FailureRestartText" Value="Anda harus memulai ulang komputer untuk menyelesaikan pengembalian perangkat lunak ini." />
+  <String Id="FailureRestartButton" Value="&amp;Mulai Ulang" />
+  <String Id="FailureCloseButton" Value="&amp;Tutup" />
+  <String Id="FilesInUseTitle" Value="File Sedang Digunakan" />
+  <String Id="FilesInUseLabel" Value="Aplikasi berikut sedang menggunakan file yang perlu diperbarui:" />
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="Tutup &amp;aplikasi." />
+  <String Id="FilesInUseCloseRadioButton" Value="Tutup &amp;aplikasi dan coba mulai ulang aplikasi tersebut." />
+  <String Id="FilesInUseDontCloseRadioButton" Value="&amp;Jangan tutup aplikasi. Komputer perlu dimulai ulang." />
+  <String Id="FilesInUseRetryButton" Value="&amp;Coba Lagi" />
+  <String Id="FilesInUseIgnoreButton" Value="&amp;Abaikan" />
+  <String Id="FilesInUseExitButton" Value="&amp;Keluar" />
+  <String Id="SuccessInstalledText" Value="DexTor Launcher sudah terinstal." />
+  <String Id="SuccessInstalledShortcutText" Value="DexTor Launcher sudah terinstal. Pintasan telah ditambahkan ke desktop." />
+  <String Id="SuccessReadyText" Value="Semua siap. Jalankan peluncur untuk membuat drive USB berisi DexTor OS." />
+</WixLocalization>

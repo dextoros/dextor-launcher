@@ -22,12 +22,17 @@ public interface IBootCurtain
 /// <param name="Signals">DexTor OS's own signals, once connected.</param>
 /// <param name="ShowNow">True when the operator asked to see the window whatever is on it.</param>
 /// <param name="Slow">Called when the guest has taken <c>SlowAfter</c> without a picture, and every period after.</param>
+/// <param name="Revealed">
+/// Called when the window is shown, or found never to be: from then on the screen may show the
+/// storage screen or the session, and it is not looked at again in this boot (<see cref="ScreendumpGate"/>).
+/// </param>
 public sealed record VmWindowOptions(
     VmDisplay? Display = null,
     IBootCurtain? Curtain = null,
     Func<GuestSignals?>? Signals = null,
     Func<bool>? ShowNow = null,
-    Action? Slow = null)
+    Action? Slow = null,
+    Action? Revealed = null)
 {
     public static VmWindowOptions None { get; } = new();
 }

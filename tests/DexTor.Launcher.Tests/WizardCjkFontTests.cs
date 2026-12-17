@@ -30,6 +30,49 @@ public sealed class WizardCjkFontTests
         }
     }
 
+    [Theory]
+    [InlineData("zh-CN", WizardFonts.CjkFamilyName)]
+    [InlineData("ja", WizardFonts.JapaneseFamilyName)]
+    [InlineData("ko", WizardFonts.KoreanFamilyName)]
+    [InlineData("hi", WizardFonts.DevanagariFamilyName)]
+    [InlineData("vi", WizardFonts.VietnameseFamilyName)]
+    [InlineData("id", null)]
+    [InlineData("it", null)]
+    public void EachLanguageInterCannotDrawGetsAWindowsFaceForItsScript(string language, string? expected)
+    {
+        try
+        {
+            WizardFonts.UseLanguage(language);
+            WizardFonts.ScriptFamilyName.Should().Be(expected);
+            using var font = WizardFonts.Get(14, 600);
+            if (expected is null)
+            {
+                new[] { WizardFonts.CjkFamilyName, WizardFonts.JapaneseFamilyName, WizardFonts.KoreanFamilyName, WizardFonts.DevanagariFamilyName, WizardFonts.VietnameseFamilyName }
+                    .Should().NotContain(font.FontFamily.Name);
+            }
+            else
+            {
+                // The face ships with Windows 10 and 11; GDI+ falls back silently when a name is unknown.
+                font.FontFamily.Name.Should().Be(expected);
+            }
+        }
+        finally
+        {
+            WizardFonts.UseLanguage("en");
+        }
+    }
+
+    [Theory]
+    [InlineData("आप सुरक्षित रूप से जारी रख सकते हैं", true)]
+    [InlineData("Ổ USB", false)]
+    [InlineData("この PC を確認しましょう", false)]
+    [InlineData("Proveremo questo PC", false)]
+    public void DevanagariIsLaidOutByUniscribeAndNotCharacterByCharacter(string text, bool shaped)
+    {
+        // Character by character, Hindi's vowel signs pulled words apart and moved the spaces.
+        DesignText.NeedsShaping(text).Should().Be(shaped);
+    }
+
     [Fact]
     public void SwitchingToChineseRestylesTheWizardThatIsAlreadyOpen()
     {

@@ -1,24 +1,49 @@
 name: Build
 
-# Builds the published source on a clean Windows machine. The tests run before every release on
-# our own machines: many of them drive real Windows UI, processes and devices.
+# Builds the published source and runs its tests on a clean Windows machine. The build treats
+# compiler and analyzer warnings as errors, and the restore fails on a package with a known
+# vulnerability. The real-QEMU smoke suite needs a provisioned runtime and stays on our own
+# machines, where the whole suite also runs before every release.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+# Nothing here writes to the repository; each job reads the source and no more.
 permissions:
   contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      # Actions are pinned to a commit; the comment names the release it belongs to.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
       - name: Build
         shell: pwsh
         run: dotnet build DexTor.sln -c Release
+
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      # The same selection as scripts\check.ps1.
+      - name: Test
+        shell: pwsh
+        run: dotnet test DexTor.sln --filter "Category!=RealQemu"

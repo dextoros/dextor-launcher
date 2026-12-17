@@ -77,7 +77,7 @@ internal sealed partial class WizardText : Label
         set { _brand = value ? BrandName : null; Invalidate(); }
     }
 
-    private string Shown => _caps ? Text.ToUpper(System.Globalization.CultureInfo.CurrentCulture) : Text;
+    private string Shown => _caps ? Text.ToUpper(WizardFonts.TextCulture) : Text;
 
     private int LinePixels => Math.Max(1, WizardDesign.S(_lineHeight));
 
@@ -284,7 +284,43 @@ internal static partial class DesignText
     }
 
     internal static float Width(string text, Font font, float spacingEm = 0, Graphics? g = null) =>
-        text.Length == 0 ? 0 : Positions(text, font, spacingEm, g)[^1];
+        text.Length == 0 ? 0
+        : NeedsShaping(text) ? ShapedWidth(text, font)
+        : Positions(text, font, spacingEm, g)[^1];
+
+    /// <summary>
+    /// True for text whose letters are built from several characters - Devanagari's vowel signs
+    /// and conjuncts. Placed character by character, as the rest of the wizard's text is, its
+    /// words fell apart and the spaces moved; it is laid out by Uniscribe instead.
+    /// </summary>
+    internal static bool NeedsShaping(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (ch is >= (char)0x0900 and <= (char)0x0DFF) return true;
+            var category = char.GetUnicodeCategory(ch);
+            if (category is System.Globalization.UnicodeCategory.NonSpacingMark or System.Globalization.UnicodeCategory.SpacingCombiningMark) return true;
+        }
+
+        return false;
+    }
+
+    private const TextFormatFlags ShapedFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping;
+
+    private static float ShapedWidth(string text, Font font) =>
+        TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue), ShapedFlags).Width;
+
+    private static float DrawShaped(Graphics g, string text, Font font, float x, int y, (int Start, int Length, Color Colour)[] runs)
+    {
+        foreach (var (start, length, colour) in runs)
+        {
+            if (length <= 0) continue;
+            var left = x + (start == 0 ? 0 : ShapedWidth(text[..start], font));
+            TextRenderer.DrawText(g, text.AsSpan(start, length), font, new Point((int)Math.Round(left), y), colour, ShapedFlags);
+        }
+
+        return x + ShapedWidth(text, font);
+    }
 
     /// <summary>The text, cut with an ellipsis where it would run past <paramref name="width"/>.</summary>
     internal static string Fit(string text, Font font, float width, float spacingEm = 0)
@@ -307,6 +343,7 @@ internal static partial class DesignText
     internal static float DrawRuns(Graphics g, string text, Font font, float x, int y, float spacingEm, (int Start, int Length, Color Colour)[] runs)
     {
         if (text.Length == 0) return x;
+        if (NeedsShaping(text)) return DrawShaped(g, text, font, x, y, runs);
         var positions = GlyphPositions(text, font, Positions(text, font, spacingEm, g), g);
         var hdc = g.GetHdc();
         var hfont = font.ToHfont();

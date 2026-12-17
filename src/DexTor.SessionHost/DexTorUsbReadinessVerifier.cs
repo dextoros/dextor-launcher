@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using DexTor.Contracts;
+using DexTor.Qemu;
 
 namespace DexTor.SessionHost;
 
@@ -30,7 +31,16 @@ public static class DexTorUsbReadinessVerifier
             if (!File.Exists(metadataPath)) return NotReady("DexTor USB metadata is missing.");
 
             // Read into memory: the one-time data image pass below rewrites device.json.
-            var metadataBytes = await File.ReadAllBytesAsync(metadataPath, cancellationToken);
+            // Through the guard, like every file the stick names: a link in place of one
+            // would have the launcher read - or below, write - a file of this computer.
+            byte[] metadataBytes;
+            await using (var metadataStream = UsbPathGuard.Open(root, @"DEXTOR\metadata\device.json", FileAccess.Read, FileShare.Read))
+            {
+                if (metadataStream.Length > 1024 * 1024) return NotReady("DexTor USB metadata is invalid.");
+                metadataBytes = new byte[metadataStream.Length];
+                await metadataStream.ReadExactlyAsync(metadataBytes, cancellationToken);
+            }
+
             using var document = JsonDocument.Parse(metadataBytes);
             var metadata = document.RootElement;
             if (!TryGetString(metadata, "state", out var state)
@@ -63,6 +73,9 @@ public static class DexTorUsbReadinessVerifier
 
             if (!File.Exists(systemImagePath)) return NotReady("DexTor USB system image is missing.");
             if (!File.Exists(dataImagePath)) return NotReady("DexTor USB private data image is missing.");
+            // Ordinary files on the stick itself, or nothing below opens them.
+            systemImagePath = UsbPathGuard.ResolveFile(root, systemRelativePath);
+            dataImagePath = UsbPathGuard.ResolveFile(root, dataRelativePath);
             if (!metadata.TryGetProperty("dataImageSizeBytes", out var sizeElement)
                 || !sizeElement.TryGetInt64(out var expectedDataSize)
                 || expectedDataSize <= 0
@@ -82,6 +95,13 @@ public static class DexTorUsbReadinessVerifier
                     dataImagePath,
                     (done, total) => progress?.Report(new DexTorUsbVerificationProgress(done, total)),
                     cancellationToken), cancellationToken);
+                // Mark writes device.json.partial and renames it; a link left at that name
+                // would be written through.
+                if (UsbPathGuard.IsReparsePoint(metadataPath + ".partial"))
+                {
+                    return NotReady("DexTor USB metadata cannot be updated: a link stands in its place.");
+                }
+
                 DataImageValidData.Mark(metadataPath);
             }
 

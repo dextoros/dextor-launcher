@@ -80,4 +80,34 @@ public sealed class UsbProvisioningCapacityTests
 
         dataSize.Should().Be(UsbProvisioningCapacity.MinimumDataImageBytes);
     }
+
+    [Fact]
+    public void AKeptStorageKeepsItsExactSizeWhenTheNewImageStillLeavesRoomForIt()
+    {
+        const long sixtyFourGbDrive = 62_008_590_336;
+        const long oldImage = 2_047_825_920;
+        const long newImage = 2_300_000_000;
+        UsbProvisioningCapacity.TryCalculateDataImageSize(sixtyFourGbDrive, oldImage, out var oldSize).Should().BeTrue();
+        UsbProvisioningCapacity.TryCalculateDataImageSize(sixtyFourGbDrive, newImage, out var freshSize).Should().BeTrue();
+
+        freshSize.Should().NotBe(oldSize, "a new stick would be planned differently with the bigger image");
+        UsbProvisioningCapacity.FitsDataImageSize(sixtyFourGbDrive, newImage, oldSize).Should().BeTrue();
+    }
+
+    [Fact]
+    public void AKeptStorageThatNoLongerFitsBesideTheNewImageIsRefused()
+    {
+        const long imageSize = 3L * 1024 * 1024 * 1024;
+        const long keptSize = 2L * 1024 * 1024 * 1024;
+        var required = imageSize * 2
+            + UsbProvisioningCapacity.MetadataAllowanceBytes
+            + UsbProvisioningCapacity.LayoutSafetyBytes
+            + keptSize;
+
+        UsbProvisioningCapacity.FitsDataImageSize(required, imageSize, keptSize).Should().BeTrue();
+        UsbProvisioningCapacity.FitsDataImageSize(required - 1, imageSize, keptSize).Should().BeFalse();
+        UsbProvisioningCapacity.FitsDataImageSize(required, imageSize + 1, keptSize).Should().BeFalse();
+        UsbProvisioningCapacity.FitsDataImageSize(required, imageSize, UsbProvisioningCapacity.MinimumDataImageBytes - 1).Should().BeFalse();
+        UsbProvisioningCapacity.FitsDataImageSize(long.MaxValue, long.MaxValue / 2, keptSize).Should().BeFalse();
+    }
 }

@@ -53,6 +53,12 @@
       <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.pl-pl.wxl" Name="1045\thm.wxl" />
       <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.tr-tr.wxl" Name="1055\thm.wxl" />
       <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.zh-cn.wxl" Name="2052\thm.wxl" />
+      <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.id-id.wxl" Name="1057\thm.wxl" />
+      <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.it-it.wxl" Name="1040\thm.wxl" />
+      <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.vi-vn.wxl" Name="1066\thm.wxl" />
+      <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.hi-in.wxl" Name="1081\thm.wxl" />
+      <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.ja-jp.wxl" Name="1041\thm.wxl" />
+      <Payload SourceFile="$(sys.SOURCEFILEDIR)Localization\thm.ko-kr.wxl" Name="1042\thm.wxl" />
       <Payload SourceFile="$(sys.SOURCEFILEDIR)..\..\docs\favicon.ico" Name="app.ico" />
     </BootstrapperApplication>
 

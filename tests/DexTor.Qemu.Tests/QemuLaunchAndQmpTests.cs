@@ -24,10 +24,10 @@ public sealed class QemuLaunchAndQmpTests : IDisposable
         plan.Arguments.Should().ContainInOrder("-accel", "whpx");
         plan.Arguments.Should().NotContain("-cpu");
         plan.Arguments.Should().ContainInOrder("-smp", "cores=4", "-m", "4096M");
-        // A restart from inside DexTor OS resets the VM in place, and boots the system image
-        // again: order=, which every reset keeps, not once=, which only the first boot gets.
+        // order=, not once=: any reset boots the system image again.
         plan.Arguments.Should().ContainInOrder("-boot", "order=d,menu=off,splash-time=0");
-        plan.Arguments.Should().NotContain("-no-reboot", "with it a restart from inside ended QEMU and read as a crash");
+        plan.Arguments.Should().Contain("-no-reboot",
+            "a reset in place under WHPX left the guest paused or blank; a restart from inside ends QEMU and the launcher starts it again");
         plan.Arguments.Should().ContainInOrder("-netdev", "user,id=dextor-net", "-device", "virtio-net-pci,netdev=dextor-net,romfile=");
         plan.Arguments.Should().NotContain("-fw_cfg", "a request without guest settings leaves the guest as it boots from the stick");
         plan.Arguments.Should().Contain(argument => argument.Contains("if=ide,index=2,media=cdrom,readonly=on,format=raw", StringComparison.Ordinal));
@@ -50,6 +50,42 @@ public sealed class QemuLaunchAndQmpTests : IDisposable
         plan.Arguments.Should().NotContain("-full-screen");
         plan.Arguments.Should().ContainInOrder("-qmp", "stdio");
         plan.Arguments.Should().NotContain("-snapshot");
+    }
+
+    [Fact]
+    public void NothingOfTheComputerIsOpenedToTheGuestOrToTheNetwork()
+    {
+        var executable = Write("qemu-system-x86_64.exe");
+        var iso = Write("DexTor OS.iso");
+        var data = Write("data.img");
+        var request = new SessionStartRequest(Guid.NewGuid(), iso, iso, data, new string('a', 64), 4096, 4,
+            GuestLocale: "de_DE.UTF-8", BuildChannel: "test", DisplayWidth: 1920, DisplayHeight: 1080, GuestTimeZone: "Europe/Berlin");
+
+        var arguments = QemuLaunchPlanBuilder.Build(executable, new ResolvedSystemImage(iso, SystemImageLocation.TemporaryCache), request).Arguments;
+
+        // User-mode networking with nothing added to it: no port of the computer forwarded
+        // to the guest or from it, no folder shared over SMB or TFTP. QEMU 11.1 has no
+        // option that keeps the guest's way out and closes its way to the computer's own
+        // services (10.0.2.2); restrict=on would close both, and Tor needs the way out.
+        arguments.Should().ContainInOrder("-netdev", "user,id=dextor-net");
+        arguments.Where(argument => argument.StartsWith("user,", StringComparison.Ordinal)).Should().Equal("user,id=dextor-net");
+        arguments.Should().NotContain(argument => argument.Contains("hostfwd", StringComparison.Ordinal)
+            || argument.Contains("guestfwd", StringComparison.Ordinal)
+            || argument.Contains("smb=", StringComparison.Ordinal)
+            || argument.Contains("tftp=", StringComparison.Ordinal));
+        // The control channels stay off the network: QMP on the process's own pipes, the
+        // guest's signals on a named pipe; no TCP or telnet listener, no VNC, no SPICE.
+        arguments.Should().ContainInOrder("-qmp", "stdio");
+        arguments.Should().NotContain(argument => argument.Contains("tcp:", StringComparison.Ordinal)
+            || argument.Contains("telnet:", StringComparison.Ordinal)
+            || argument.Contains("server=on", StringComparison.Ordinal));
+        arguments.Should().NotContain(["-vnc", "-spice", "-monitor", "-serial", "-gdb", "-s"]);
+        // No folder, no USB device and no microphone of the computer goes to the guest.
+        arguments.Should().NotContain(argument => argument.Contains("virtfs", StringComparison.Ordinal)
+            || argument.Contains("usb-host", StringComparison.Ordinal)
+            || argument.Contains("fat:", StringComparison.Ordinal)
+            || argument.Contains("hda-duplex", StringComparison.Ordinal)
+            || argument.Contains("hda-micro", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -143,13 +179,40 @@ public sealed class QemuLaunchAndQmpTests : IDisposable
         plan.Arguments.Should().NotContain(argument => argument.Contains("timezone", StringComparison.Ordinal));
     }
 
-    private QemuLaunchPlan BuildWithTimeZone(string? timeZone)
+    [Theory]
+    [InlineData("on")]
+    [InlineData("off")]
+    public void WindowsNumLockReachesTheGuestThroughFwCfg(string numLock)
+    {
+        var plan = BuildWithTimeZone("Europe/Berlin", numLock);
+
+        plan.Arguments.Should().ContainInOrder("-fw_cfg", $"name=opt/org.dextoros/numlock,string={numLock}");
+        plan.Arguments.Count(argument => argument.Contains("numlock", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("On")]
+    [InlineData("1")]
+    [InlineData("true")]
+    [InlineData("on\n")]
+    [InlineData("on,file=C:/x")]
+    public void ANumLockOtherThanOnOrOffIsLeftOutAndTheGuestKeepsItsDefault(string? numLock)
+    {
+        var plan = BuildWithTimeZone("Europe/Berlin", numLock);
+
+        plan.Arguments.Should().NotContain(argument => argument.Contains("numlock", StringComparison.Ordinal));
+        plan.Arguments.Should().ContainInOrder("-fw_cfg", "name=opt/org.dextoros/timezone,string=Europe/Berlin");
+    }
+
+    private QemuLaunchPlan BuildWithTimeZone(string? timeZone, string? numLock = null)
     {
         var executable = Write("qemu-system-x86_64.exe");
         var iso = Write("DexTor OS.iso");
         var data = Write("data.img");
         var request = new SessionStartRequest(Guid.NewGuid(), iso, iso, data, new string('a', 64), 4096, 4,
-            GuestLocale: "de_DE.UTF-8", BuildChannel: "test", GuestTimeZone: timeZone);
+            GuestLocale: "de_DE.UTF-8", BuildChannel: "test", GuestTimeZone: timeZone, GuestNumLock: numLock);
         return QemuLaunchPlanBuilder.Build(executable, new ResolvedSystemImage(iso, SystemImageLocation.TemporaryCache), request);
     }
 

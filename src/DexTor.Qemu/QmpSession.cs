@@ -155,6 +155,60 @@ public sealed class QmpSession : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Sends a command and returns its reply whenever it comes: no timeout of its own, so a
+    /// caller that stops waiting can still learn when QEMU has finished with the command.
+    /// </summary>
+    /// <remarks>
+    /// The task always completes: with QEMU's reply, or with a failed response once the QMP
+    /// channel closes. <c>screendump</c> needs this - QEMU writes the file before it replies,
+    /// so a caller that gave up after a few seconds must wait for that reply before deleting
+    /// the file, or QEMU writes it after the delete and it stays behind.
+    /// </remarks>
+    /// <param name="cancellationToken">Cancels only the sending; once sent, the reply is awaited.</param>
+    public async Task<QmpResponse> SendAsync(string command, object? arguments, CancellationToken cancellationToken = default)
+    {
+        if (StreamEnded)
+        {
+            return new QmpResponse(false, "The QMP channel is closed.");
+        }
+
+        var id = "dextor-" + Interlocked.Increment(ref _nextId).ToString(CultureInfo.InvariantCulture);
+        var completion = new TaskCompletionSource<QmpResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pending[id] = completion;
+        try
+        {
+            var payload = arguments is null
+                ? JsonSerializer.Serialize(new { execute = command, id }, JsonOptions)
+                : JsonSerializer.Serialize(new { execute = command, arguments, id }, JsonOptions);
+            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await _writer.WriteLineAsync(payload.AsMemory(), cancellationToken).ConfigureAwait(false);
+                await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+
+            // The pump answers every command it knows of when the channel closes; one that
+            // was registered after that is answered here, so the task never hangs.
+            await Task.WhenAny(completion.Task, _completion.Task).ConfigureAwait(false);
+            return completion.Task.IsCompleted
+                ? await completion.Task.ConfigureAwait(false)
+                : new QmpResponse(false, "The QMP channel closed before a reply arrived.");
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+        {
+            return new QmpResponse(false, exception.Message);
+        }
+        finally
+        {
+            _pending.TryRemove(id, out _);
+        }
+    }
+
     private async Task<string> QueryStatusAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         var response = await ExecuteAsync("query-status", timeout, cancellationToken).ConfigureAwait(false);

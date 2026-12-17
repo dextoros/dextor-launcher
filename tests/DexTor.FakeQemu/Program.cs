@@ -44,10 +44,10 @@ internal static class Program
         // A barrier the test can wait on, so nothing needs to guess how long start takes.
         Announce(configuration.StartedPath, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
 
-        return RunUntilStopped(configuration);
+        return RunUntilStopped(configuration, args.Contains("-no-reboot", StringComparer.Ordinal));
     }
 
-    private static int RunUntilStopped(Configuration configuration)
+    private static int RunUntilStopped(Configuration configuration, bool noReboot)
     {
         // One reader, on a thread of its own. Polling stdin with overlapping reads loses
         // lines: a read that the poller gave up on still consumes the next line when it
@@ -105,13 +105,21 @@ internal static class Program
                 return configuration.ExitCode;
             }
 
-            // What the guest does from inside, as QEMU (without -no-reboot) reports it:
-            // "reset" is a restart - RESET, and the process runs on; "shutdown" is the guest
-            // powering off - SHUTDOWN guest-shutdown, and the process ends.
+            // What the guest does from inside, as QEMU reports it: "reset" is a restart -
+            // under -no-reboot SHUTDOWN guest-reset and the process ends, without it RESET and
+            // the process runs on; "shutdown" is the guest powering off - SHUTDOWN
+            // guest-shutdown, and the process ends.
             if (configuration.GuestActionPath is { Length: > 0 } action && File.Exists(action))
             {
                 var requested = File.ReadAllText(action).Trim();
                 File.Delete(action);
+                if (string.Equals(requested, "reset", StringComparison.Ordinal) && noReboot)
+                {
+                    Console.Out.WriteLine("""{"event":"SHUTDOWN","data":{"guest":true,"reason":"guest-reset"}}""");
+                    Console.Out.Flush();
+                    return configuration.ExitCode;
+                }
+
                 if (string.Equals(requested, "reset", StringComparison.Ordinal))
                 {
                     Console.Out.WriteLine("""{"event":"RESET","data":{"guest":true,"reason":"guest-reset"}}""");

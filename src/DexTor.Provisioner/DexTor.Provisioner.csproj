@@ -5,12 +5,16 @@
     <RootNamespace>DexTor.Provisioner</RootNamespace>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Off: this process is an administrator and must not run an assembly named by DOTNET_STARTUP_HOOKS (see DexTor.Launcher.csproj). -->
+    <StartupHookSupport>false</StartupHookSupport>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\\DexTor.Domain\\DexTor.Domain.csproj" />
     <ProjectReference Include="..\\DexTor.Contracts\\DexTor.Contracts.csproj" />
     <ProjectReference Include="..\\DexTor.Platform.Windows\\DexTor.Platform.Windows.csproj" />
+    <!-- The release key and its signature check: the same code the launcher verifies a download with. -->
+    <ProjectReference Include="..\\DexTor.Release\\DexTor.Release.csproj" />
   </ItemGroup>
 
   <ItemGroup>

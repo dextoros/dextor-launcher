@@ -64,7 +64,9 @@ public sealed class QemuRuntimePackagedTests
             File.WriteAllText(
                 Path.Combine(bundledRoot, "qemu-runtime-files.json"),
                 JsonSerializer.Serialize(new { schemaVersion = 1, version = QemuRuntimePreparationService.Version }));
-            var service = new QemuRuntimePreparationService(bundledRuntimePath: bundledRoot) { IsPackaged = () => true };
+            // The stand-in runtime is not QEMU, so the compiled-in pins are not applied to it;
+            // the packaged runtime's pins are covered in QemuRuntimePinsTests.
+            var service = new QemuRuntimePreparationService(bundledRuntimePath: bundledRoot) { IsPackaged = () => true, Pins = null };
 
             var result = await service.PrepareAsync(cacheRoot, null, CancellationToken.None);
 

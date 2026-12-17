@@ -38,4 +38,28 @@ public static class UsbProvisioningCapacity
             return false;
         }
     }
+
+    /// <summary>
+    /// Whether a storage file of a given size - one that already exists and is being kept across
+    /// an update - fits on the drive beside an image of <paramref name="systemImageSizeBytes"/>.
+    /// </summary>
+    /// <remarks>
+    /// The same fixed parts as a new stick: the image twice (the raw boot region and the copy for
+    /// Windows), the metadata allowance and the layout margin. The size itself is not rounded
+    /// or changed: the file that comes back must be the file that was there.
+    /// </remarks>
+    public static bool FitsDataImageSize(long diskCapacityBytes, long systemImageSizeBytes, long dataImageSizeBytes)
+    {
+        if (diskCapacityBytes <= 0 || systemImageSizeBytes <= 0 || dataImageSizeBytes < MinimumDataImageBytes) return false;
+
+        try
+        {
+            var required = checked(systemImageSizeBytes * 2 + MetadataAllowanceBytes + LayoutSafetyBytes + dataImageSizeBytes);
+            return diskCapacityBytes >= required;
+        }
+        catch (OverflowException)
+        {
+            return false;
+        }
+    }
 }

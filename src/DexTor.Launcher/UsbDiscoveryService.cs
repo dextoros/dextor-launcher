@@ -102,15 +102,7 @@ public static class UsbDiscoveryService
             "RootPath=if($p){[string]$p.DriveLetter+':\\'}else{''};VolumeLabel=if($v){[string]$v.FileSystemLabel}else{''};" +
             "FileSystem=if($v){[string]$v.FileSystem}else{''};FreeBytes=if($v){[long]$v.SizeRemaining}else{$null}}});" +
             "$items|ConvertTo-Json -Compress";
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-        var startInfo = new ProcessStartInfo("powershell.exe")
-        {
-            Arguments = $"-NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
+        var startInfo = SystemTools.PowerShellCommand(command);
 
         try
         {

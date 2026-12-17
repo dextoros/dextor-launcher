@@ -98,7 +98,7 @@ public class MessageSerializerTests
             Guid.NewGuid(), @"C:\a.iso", @"R:\s.img", @"R:\d.img", new string('c', 64), 6144, 6,
             GuestLocale: "de_DE.UTF-8", BuildChannel: "test",
             DisplayWidth: 2560, DisplayHeight: 1377, DisplayScalePercent: 150,
-            GuestTimeZone: "Europe/Berlin");
+            GuestTimeZone: "Europe/Berlin", GuestNumLock: "off");
 
         var parsed = VmSessionSerializer.DeserializeStartRequest(VmSessionSerializer.SerializeStartRequest(request));
 

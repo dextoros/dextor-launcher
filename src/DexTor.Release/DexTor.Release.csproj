@@ -3,4 +3,12 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>DexTor.Release</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\\DexTor.Contracts\\DexTor.Contracts.csproj" />
+    <PackageReference Include="BouncyCastle.Cryptography" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DexTor.Launcher.Tests" />
+    <InternalsVisibleTo Include="DexTor.Provisioner.Tests" />
+  </ItemGroup>
 </Project>

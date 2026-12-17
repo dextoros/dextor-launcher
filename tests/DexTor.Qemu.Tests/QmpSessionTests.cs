@@ -158,6 +158,36 @@ public sealed class QmpSessionTests
 
         (await pending).Status.Should().Be("running");
     }
+
+    [Fact]
+    public async Task ASentCommandStillLearnsOfItsReplyAfterTheCallerStoppedWaiting()
+    {
+        var reader = new ScriptedReader();
+        await using var session = new QmpSession(reader, new StringWriter());
+        session.Start();
+
+        var reply = session.SendAsync("screendump", new { filename = "dump.ppm" });
+        await Assert.ThrowsAsync<TimeoutException>(() => reply.WaitAsync(TimeSpan.FromMilliseconds(100)));
+
+        // QEMU answers late: the reply is not dropped, so a caller can act on it.
+        reader.Emit("""{"return":{},"id":"dextor-1"}""");
+
+        (await reply.WaitAsync(Timeout)).Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ASentCommandIsAnsweredWhenTheChannelClosesWithoutAReply()
+    {
+        var reader = new ScriptedReader();
+        await using var session = new QmpSession(reader, new StringWriter());
+        session.Start();
+
+        var reply = session.SendAsync("screendump", new { filename = "dump.ppm" });
+        reader.EndOfStream();
+
+        (await reply.WaitAsync(Timeout)).Succeeded.Should().BeFalse();
+        (await session.SendAsync("query-status", null).WaitAsync(Timeout)).Succeeded.Should().BeFalse("a closed channel answers at once");
+    }
 }
 
 /// <summary>
@@ -189,6 +219,28 @@ public sealed class QmpShutdownEvidenceTests
     public void EverythingElseIsOnlyAHostVisibleShutdown(string data)
     {
         QmpShutdownEvidence.Classify(Event("SHUTDOWN", data))
+            .Should().Be(GuestShutdownEvidence.ObservedHostInitiated);
+    }
+
+    [Theory]
+    [InlineData("SHUTDOWN", """{"guest":true,"reason":"guest-reset"}""", true)]
+    // A triple fault reads the same as a restart chosen inside; the restart loop limit tells them apart.
+    [InlineData("SHUTDOWN", """{"guest":false,"reason":"guest-reset"}""", true)]
+    [InlineData("SHUTDOWN", """{"guest":true,"reason":"guest-shutdown"}""", false)]
+    [InlineData("SHUTDOWN", """{"guest":false,"reason":"host-qmp-quit"}""", false)]
+    [InlineData("SHUTDOWN", """{"guest":false,"reason":"host-qmp-system-reset"}""", false)]
+    [InlineData("SHUTDOWN", null, false)]
+    [InlineData("RESET", """{"guest":true,"reason":"guest-reset"}""", false)]
+    [InlineData("STOP", "{}", false)]
+    public void OnlyAShutdownForAGuestResetAsksForARestart(string name, string? data, bool restart)
+    {
+        QmpShutdownEvidence.IsGuestRestart(Event(name, data)).Should().Be(restart);
+    }
+
+    [Fact]
+    public void ARestartRequestIsNeverEvidenceOfAnOrderlyStop()
+    {
+        QmpShutdownEvidence.Classify(Event("SHUTDOWN", """{"guest":true,"reason":"guest-reset"}"""))
             .Should().Be(GuestShutdownEvidence.ObservedHostInitiated);
     }
 

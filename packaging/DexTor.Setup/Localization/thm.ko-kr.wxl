@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WixStdBA strings for DexTor OS Setup, ko-kr. Loaded by the BA for Windows UI language 1042; English is thm.en-us.wxl. -->
+<WixLocalization Culture="ko-KR" Language="1042" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="[WixBundleName] 설치" />
+  <String Id="Title" Value="[WixBundleName]" />
+  <String Id="CheckingForUpdatesLabel" Value="업데이트 확인 중" />
+  <String Id="UpdateButton" Value="[WixStdBAUpdateAvailable] 버전으로 업데이트(&amp;U)" />
+  <String Id="InstallHeader" Value="환영합니다" />
+  <String Id="InstallMessage" Value="DexTor Launcher를 설치합니다. DexTor Launcher는 DexTor OS가 담긴 USB 드라이브를 만들고 DexTor OS를 시작하는 앱입니다. DexTor OS 자체는 이 컴퓨터에 설치되지 않습니다." />
+  <String Id="InstallMessageOptions" Value="이 컴퓨터에 [WixBundleName]을(를) 설치합니다. 계속하려면 [설치]를, 설치 옵션을 설정하려면 [옵션]을, 종료하려면 [취소]를 클릭하세요." />
+  <String Id="InstallVersion" Value="버전 [WixBundleVersion]" />
+  <String Id="ConfirmCancelMessage" Value="취소하시겠습니까?" />
+  <String Id="DesktopShortcut" Value="바탕 화면에 바로 가기 만들기" />
+  <String Id="BadgeBeta" Value="BETA" />
+  <String Id="ProgressMessage" Value="설치가 완료될 때까지 이 창을 열어 두세요." />
+  <String Id="ProgressWorking" Value="설치하는 중..." />
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="이전 버전" />
+  <String Id="HelpHeader" Value="설치 도움말" />
+  <String Id="HelpText" Value="/install | /repair | /uninstall | /layout [디렉터리] - 설치, 복구, 제거하거나&#xA;   디렉터리에 번들의 전체 로컬 복사본을 만듭니다. 기본값은 설치입니다.&#xA;&#xA;/passive | /quiet - 메시지 없이 최소 UI를 표시하거나 UI와 메시지를&#xA;   모두 표시하지 않습니다. 기본적으로 UI와 모든 메시지가 표시됩니다.&#xA;&#xA;/norestart   - 다시 시작하지 않습니다. 기본적으로 다시 시작 전에 UI에서 묻습니다.&#xA;/log log.txt - 지정한 파일에 로그를 기록합니다. 기본적으로 %TEMP%에 로그 파일이 만들어집니다." />
+  <String Id="HelpCloseButton" Value="닫기(&amp;C)" />
+  <String Id="InstallLicenseLinkText" Value="[설치]를 클릭하면 [WixBundleName] &lt;a href=&quot;#&quot;&gt;사용 조건&lt;/a&gt;에 동의하게 됩니다." />
+  <String Id="InstallOptionsButton" Value="옵션(&amp;O)" />
+  <String Id="InstallInstallButton" Value="설치(&amp;I)" />
+  <String Id="InstallCancelButton" Value="취소(&amp;C)" />
+  <String Id="OptionsHeader" Value="설치 옵션" />
+  <String Id="OptionsLocationLabel" Value="설치 위치:" />
+  <String Id="OptionsBrowseButton" Value="찾아보기(&amp;B)" />
+  <String Id="OptionsOkButton" Value="확인(&amp;O)" />
+  <String Id="OptionsCancelButton" Value="취소(&amp;C)" />
+  <String Id="ProgressHeader" Value="설치 진행률" />
+  <String Id="ProgressLabel" Value="처리 중:" />
+  <String Id="OverallProgressPackageText" Value="초기화하는 중..." />
+  <String Id="ProgressCancelButton" Value="취소(&amp;C)" />
+  <String Id="ModifyHeader" Value="설치 수정" />
+  <String Id="ModifyRepairButton" Value="복구(&amp;R)" />
+  <String Id="ModifyUninstallButton" Value="제거(&amp;U)" />
+  <String Id="ModifyCancelButton" Value="취소(&amp;C)" />
+  <String Id="SuccessHeader" Value="설치 성공" />
+  <String Id="SuccessCacheHeader" Value="캐시 완료" />
+  <String Id="SuccessInstallHeader" Value="설치 완료" />
+  <String Id="SuccessLayoutHeader" Value="레이아웃 완료" />
+  <String Id="SuccessModifyHeader" Value="수정 완료" />
+  <String Id="SuccessRepairHeader" Value="복구 완료" />
+  <String Id="SuccessUninstallHeader" Value="제거 완료" />
+  <String Id="SuccessUnsafeUninstallHeader" Value="제거 완료" />
+  <String Id="SuccessLaunchButton" Value="▶  실행(&amp;L)" />
+  <String Id="SuccessRestartText" Value="소프트웨어를 사용하려면 컴퓨터를 다시 시작해야 합니다." />
+  <String Id="SuccessUninstallRestartText" Value="소프트웨어 제거를 완료하려면 컴퓨터를 다시 시작해야 합니다." />
+  <String Id="SuccessRestartButton" Value="다시 시작(&amp;R)" />
+  <String Id="SuccessCloseButton" Value="닫기(&amp;C)" />
+  <String Id="FailureHeader" Value="설치 실패" />
+  <String Id="FailureCacheHeader" Value="캐시 실패" />
+  <String Id="FailureInstallHeader" Value="설치 실패" />
+  <String Id="FailureLayoutHeader" Value="레이아웃 실패" />
+  <String Id="FailureModifyHeader" Value="수정 실패" />
+  <String Id="FailureRepairHeader" Value="복구 실패" />
+  <String Id="FailureUninstallHeader" Value="제거 실패" />
+  <String Id="FailureUnsafeUninstallHeader" Value="제거 실패" />
+  <String Id="FailureHyperlinkLogText" Value="하나 이상의 문제로 인해 설치하지 못했습니다. 문제를 해결한 후 설치를 다시 시도하세요. 자세한 내용은 &lt;a href=&quot;#&quot;&gt;로그 파일&lt;/a&gt;을 참조하세요." />
+  <String Id="FailureRestartText" Value="소프트웨어 롤백을 완료하려면 컴퓨터를 다시 시작해야 합니다." />
+  <String Id="FailureRestartButton" Value="다시 시작(&amp;R)" />
+  <String Id="FailureCloseButton" Value="닫기(&amp;C)" />
+  <String Id="FilesInUseTitle" Value="사용 중인 파일" />
+  <String Id="FilesInUseLabel" Value="다음 애플리케이션이 업데이트해야 하는 파일을 사용하고 있습니다:" />
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="애플리케이션 닫기(&amp;A)." />
+  <String Id="FilesInUseCloseRadioButton" Value="애플리케이션을 닫고 다시 시작 시도(&amp;A)." />
+  <String Id="FilesInUseDontCloseRadioButton" Value="애플리케이션을 닫지 않음(&amp;D). 다시 부팅해야 합니다." />
+  <String Id="FilesInUseRetryButton" Value="다시 시도(&amp;R)" />
+  <String Id="FilesInUseIgnoreButton" Value="무시(&amp;I)" />
+  <String Id="FilesInUseExitButton" Value="끝내기(&amp;X)" />
+  <String Id="SuccessInstalledText" Value="DexTor Launcher가 설치되었습니다." />
+  <String Id="SuccessInstalledShortcutText" Value="DexTor Launcher가 설치되었습니다. 바탕 화면에 바로 가기가 추가되었습니다." />
+  <String Id="SuccessReadyText" Value="모든 준비가 끝났습니다. 런처를 시작하여 DexTor OS가 담긴 USB 드라이브를 만드세요." />
+</WixLocalization>

@@ -28,7 +28,7 @@ internal sealed partial class QemuRuntimePreparationService
             return false;
         }
 
-        failure = inspection with { RuntimePath = _bundledRuntimePath, ErrorMessage = PackagedRuntimeMissingMessage };
+        failure = inspection with { RuntimePath = _bundledRuntimePath ?? inspection.RuntimePath, ErrorMessage = PackagedRuntimeMissingMessage };
         return true;
     }
 }

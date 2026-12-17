@@ -11,20 +11,27 @@ namespace DexTor.Launcher.Tests;
 
 public sealed class LiveImagePreparationServiceTests
 {
-    /// <summary>A release key made for the tests; the real private key never leaves the OS team.</summary>
-    private static readonly ECDsa TestPrivateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    /// <summary>A release key made for the tests; the real private key is never in this repository.</summary>
+    private static readonly TestReleaseKey TestPrivateKeyOwner = new("DexTor OS Test");
 
-    private static readonly ImageSigningKey TestKey =
-        ImageSigningKey.FromPem("DexTor OS Test", TestPrivateKey.ExportSubjectPublicKeyInfoPem());
+    private static readonly ImageSigningKey TestKey = TestPrivateKeyOwner.Public;
 
-    /// <summary>What openssl dgst -sha256 -sign writes for <paramref name="image"/>: a DER sequence.</summary>
-    private static byte[] Sign(byte[] image, ECDsa? key = null) =>
-        (key ?? TestPrivateKey).SignHash(SHA256.HashData(image), DSASignatureFormat.Rfc3279DerSequence);
+    private const string ImageName = "DextorOS_1_1_45.iso";
+
+    /// <summary>The statement and <c>.dxsig</c> the release process publishes for <paramref name="image"/>.</summary>
+    private static SignedStatement Sign(byte[] image, TestReleaseKey? key = null) =>
+        (key ?? TestPrivateKeyOwner).SignImage(image, ImageName, "1.1.45");
 
     private static string Sha256Hex(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
+    /// <summary>A service that remembers verified versions in a file of its own, so tests do not share a floor.</summary>
+    private static LiveImagePreparationService NewService(HttpClient client) => new(
+        client,
+        TestKey,
+        new ImageVersionLedger(Path.Combine(Path.GetTempPath(), "dextor_live_image_tests", $"{Path.GetRandomFileName()}.json")));
+
     [Fact]
-    public async Task OnePassProducesTheSha256AndReportsBytesChecked()
+    public async Task OnePassProducesSizeSha256AndSha512AndReportsBytesChecked()
     {
         var cacheRoot = CreateTempDirectory();
         try
@@ -36,10 +43,13 @@ public sealed class LiveImagePreparationServiceTests
             var reports = new List<LiveImagePreparationProgress>();
             var progress = new SynchronousProgress<LiveImagePreparationProgress>(reports.Add);
 
-            var sha256 = await LiveImagePreparationService.ComputeSha256Async(
+            var digests = await LiveImagePreparationService.ComputeDigestsAsync(
                 path, progress, LiveImagePreparationService.StageVerifySha256, CancellationToken.None);
 
-            sha256.Should().Be(Sha256Hex(bytes));
+            digests.Size.Should().Be(bytes.Length);
+            digests.Sha256.Should().Equal(SHA256.HashData(bytes));
+            digests.Sha512.Should().Equal(SHA512.HashData(bytes));
+            digests.Sha256Hex.Should().Be(Sha256Hex(bytes));
             reports.Should().NotBeEmpty();
             reports.Should().OnlyContain(report => report.TotalBytes == bytes.Length
                 && report.Stage == LiveImagePreparationService.StageVerifySha256);
@@ -52,38 +62,22 @@ public sealed class LiveImagePreparationServiceTests
     }
 
     [Fact]
-    public void TheSha256AndTheSignatureAreLookedForNextToTheImage()
+    public void TheStatementAndItsSignatureAreLookedForNextToTheImage()
     {
         var info = LiveImagePreparationService.ParseSourceInfo("https://dextoros.com/public/1.1.45/DextorOS_1_1_45.iso\n");
 
-        info!.Sha256Url.Should().Be("https://dextoros.com/public/1.1.45/DextorOS_1_1_45.iso.sha256");
-        info.SignatureUrl.Should().Be("https://dextoros.com/public/1.1.45/DextorOS_1_1_45.iso.sig");
+        info!.StatementUrl.Should().Be("https://dextoros.com/public/1.1.45/DextorOS_1_1_45.iso.statement.json");
+        info.SignatureUrl.Should().Be("https://dextoros.com/public/1.1.45/DextorOS_1_1_45.iso.statement.json.dxsig");
         info.SourceFileName.Should().Be("DextorOS_1_1_45.iso");
     }
 
-    [Theory]
-    [InlineData("fdcbcfa2420f7d80fd4aadd4283a8bd1a3c4d35eb86ff05b0e9ac776c51169ae  DextorOS_1_1_45.iso\n")]
-    [InlineData("FDCBCFA2420F7D80FD4AADD4283A8BD1A3C4D35EB86FF05B0E9AC776C51169AE *DextorOS_1_1_45.iso")]
-    public void ASha256sumLineGivesItsDigest(string text)
-    {
-        LiveImagePreparationService.ParseSha256FromText(text)
-            .Should().Be("fdcbcfa2420f7d80fd4aadd4283a8bd1a3c4d35eb86ff05b0e9ac776c51169ae");
-    }
-
-    [Fact]
-    public void AnMd5LineIsNotTakenForASha256()
-    {
-        LiveImagePreparationService.ParseSha256FromText("5e956918c41b84b19f1375670cada718  DextorOS_1_1_45.iso").Should().BeNull();
-    }
-
-    private const string ImageUrl = "https://dextoros.com/public/latest.iso";
+    private const string ImageUrl = "https://dextoros.com/public/DextorOS_1_1_45.iso";
     private const string ImageTag = "\"image-v1\"";
 
     /// <summary>A server for one signed image that honours Range and If-Range like Cloudflare does.</summary>
     private static HttpClient ImageServer(byte[] image, string etag, List<HttpRequestMessage> requests, int? failAfterBytes = null)
     {
-        var sha256 = Sha256Hex(image);
-        var signature = Sign(image);
+        var signed = Sign(image);
         return new HttpClient(new StubHttpHandler(request =>
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -92,14 +86,14 @@ public sealed class LiveImagePreparationServiceTests
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ImageUrl) };
             }
 
-            if (path.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase))
+            if (path.EndsWith(ImageSigningKey.StatementSuffix, StringComparison.OrdinalIgnoreCase))
             {
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(sha256) };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(signed.Statement) };
             }
 
-            if (path.EndsWith(".sig", StringComparison.OrdinalIgnoreCase))
+            if (path.EndsWith(ImageSigningKey.SignatureSuffix, StringComparison.OrdinalIgnoreCase))
             {
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(signature) };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(signed.SignatureFile) };
             }
 
             requests.Add(request);
@@ -154,10 +148,10 @@ public sealed class LiveImagePreparationServiceTests
             var requests = new List<HttpRequestMessage>();
             using var client = ImageServer(image, ImageTag, requests, failAfterBytes: 2 * 1024 * 1024 + 5);
 
-            var result = await new LiveImagePreparationService(client, TestKey).PrepareFromIndexAsync(cacheRoot);
+            var result = await NewService(client).PrepareFromIndexAsync(cacheRoot);
 
             result.Success.Should().BeFalse();
-            var partial = Path.Combine(cacheRoot, "latest.iso.tmp");
+            var partial = Path.Combine(cacheRoot, "DextorOS_1_1_45.iso.tmp");
             File.Exists(partial).Should().BeTrue();
             new FileInfo(partial).Length.Should().Be(2 * 1024 * 1024 + 5);
             File.ReadAllLines(partial + ".source").Should().Equal(ImageUrl, ImageTag);
@@ -176,13 +170,13 @@ public sealed class LiveImagePreparationServiceTests
         {
             var image = RandomImage(3 * 1024 * 1024);
             var partialLength = 2 * 1024 * 1024 + 5;
-            await File.WriteAllBytesAsync(Path.Combine(cacheRoot, "latest.iso.tmp"), image[..partialLength]);
-            await File.WriteAllLinesAsync(Path.Combine(cacheRoot, "latest.iso.tmp.source"), [ImageUrl, ImageTag]);
+            await File.WriteAllBytesAsync(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso.tmp"), image[..partialLength]);
+            await File.WriteAllLinesAsync(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso.tmp.source"), [ImageUrl, ImageTag]);
             var requests = new List<HttpRequestMessage>();
             using var client = ImageServer(image, ImageTag, requests);
             var reports = new List<LiveImagePreparationProgress>();
 
-            var result = await new LiveImagePreparationService(client, TestKey).PrepareFromIndexAsync(
+            var result = await NewService(client).PrepareFromIndexAsync(
                 cacheRoot, new SynchronousProgress<LiveImagePreparationProgress>(reports.Add));
 
             result.Success.Should().BeTrue(result.ErrorMessage);
@@ -210,12 +204,12 @@ public sealed class LiveImagePreparationServiceTests
         {
             var oldImage = RandomImage(3 * 1024 * 1024);
             var newImage = oldImage.Select(value => (byte)(value ^ 0x5a)).ToArray();
-            await File.WriteAllBytesAsync(Path.Combine(cacheRoot, "latest.iso.tmp"), oldImage[..(2 * 1024 * 1024)]);
-            await File.WriteAllLinesAsync(Path.Combine(cacheRoot, "latest.iso.tmp.source"), [ImageUrl, ImageTag]);
+            await File.WriteAllBytesAsync(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso.tmp"), oldImage[..(2 * 1024 * 1024)]);
+            await File.WriteAllLinesAsync(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso.tmp.source"), [ImageUrl, ImageTag]);
             var requests = new List<HttpRequestMessage>();
             using var client = ImageServer(newImage, "\"image-v2\"", requests);
 
-            var result = await new LiveImagePreparationService(client, TestKey).PrepareFromIndexAsync(cacheRoot);
+            var result = await NewService(client).PrepareFromIndexAsync(cacheRoot);
 
             result.Success.Should().BeTrue(result.ErrorMessage);
             File.ReadAllBytes(result.LocalImagePath!).Should().Equal(newImage, "the server sent the whole new file");
@@ -238,18 +232,18 @@ public sealed class LiveImagePreparationServiceTests
         try
         {
             var bytes = Encoding.UTF8.GetBytes("verified DexTor image");
-            await File.WriteAllBytesAsync(Path.Combine(cacheRoot, "latest.iso"), bytes);
-            using var client = CreateClient(Sha256Hex(bytes), Sign(bytes));
-            var service = new LiveImagePreparationService(client, TestKey);
+            await File.WriteAllBytesAsync(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso"), bytes);
+            using var client = CreateClient(Sign(bytes));
+            var service = NewService(client);
 
             var result = await service.InspectCacheFromIndexAsync(cacheRoot);
 
             result.Success.Should().BeTrue();
             result.IsReady.Should().BeTrue();
-            result.LocalImagePath.Should().Be(Path.Combine(cacheRoot, "latest.iso"));
+            result.LocalImagePath.Should().Be(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso"));
             result.SourceSha256.Should().Be(Sha256Hex(bytes));
             result.SourceSizeBytes.Should().Be(bytes.Length);
-            result.SigningKey.Should().Be("DexTor OS Test · " + TestKey.Fingerprint);
+            result.SigningKey.Should().Be("DexTor OS Test · " + TestKey.ShortFingerprint);
         }
         finally
         {
@@ -263,16 +257,16 @@ public sealed class LiveImagePreparationServiceTests
         var cacheRoot = CreateTempDirectory();
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(cacheRoot, "latest.iso"), "outdated image");
+            await File.WriteAllTextAsync(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso"), "outdated image");
             var current = Encoding.UTF8.GetBytes("current image");
-            using var client = CreateClient(Sha256Hex(current), Sign(current));
-            var service = new LiveImagePreparationService(client, TestKey);
+            using var client = CreateClient(Sign(current));
+            var service = NewService(client);
 
             var result = await service.InspectCacheFromIndexAsync(cacheRoot);
 
             result.Success.Should().BeTrue();
             result.IsReady.Should().BeFalse();
-            result.SourceUrl.Should().Be("https://dextoros.com/public/latest.iso");
+            result.SourceUrl.Should().Be("https://dextoros.com/public/DextorOS_1_1_45.iso");
         }
         finally
         {
@@ -287,12 +281,12 @@ public sealed class LiveImagePreparationServiceTests
         try
         {
             var bytes = Encoding.UTF8.GetBytes("image signed by someone else");
-            var cached = Path.Combine(cacheRoot, "latest.iso");
+            var cached = Path.Combine(cacheRoot, "DextorOS_1_1_45.iso");
             await File.WriteAllBytesAsync(cached, bytes);
-            using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            using var client = CreateClient(Sha256Hex(bytes), Sign(bytes, stranger));
+            var stranger = new TestReleaseKey("Stranger");
+            using var client = CreateClient(Sign(bytes, stranger));
 
-            var result = await new LiveImagePreparationService(client, TestKey).InspectCacheFromIndexAsync(cacheRoot);
+            var result = await NewService(client).InspectCacheFromIndexAsync(cacheRoot);
 
             result.Success.Should().BeFalse();
             result.ErrorMessageKey.Should().Be(LiveImagePreparationService.SignatureFailedKey);
@@ -311,21 +305,22 @@ public sealed class LiveImagePreparationServiceTests
         try
         {
             var image = Encoding.UTF8.GetBytes("unsigned image");
+            var signed = Sign(image);
             var imageRequests = 0;
             using var client = new HttpClient(new StubHttpHandler(request =>
             {
                 var path = request.RequestUri!.AbsolutePath;
                 if (path.EndsWith("lastversion.link", StringComparison.OrdinalIgnoreCase))
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ImageUrl) };
-                if (path.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase))
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Sha256Hex(image)) };
-                if (path.EndsWith(".sig", StringComparison.OrdinalIgnoreCase))
+                if (path.EndsWith(ImageSigningKey.StatementSuffix, StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(signed.Statement) };
+                if (path.EndsWith(ImageSigningKey.SignatureSuffix, StringComparison.OrdinalIgnoreCase))
                     return new HttpResponseMessage(HttpStatusCode.NotFound);
                 imageRequests++;
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(image) };
             }));
 
-            var result = await new LiveImagePreparationService(client, TestKey).PrepareFromIndexAsync(cacheRoot);
+            var result = await NewService(client).PrepareFromIndexAsync(cacheRoot);
 
             result.Success.Should().BeFalse();
             result.ErrorMessageKey.Should().Be(LiveImagePreparationService.SignatureFailedKey);
@@ -339,30 +334,57 @@ public sealed class LiveImagePreparationServiceTests
     }
 
     [Fact]
-    public async Task AnImageThatDoesNotHashToTheSignedSha256IsDeleted()
+    public async Task AnImageThatTheSignedStatementDoesNotDescribeIsDeleted()
     {
         var cacheRoot = CreateTempDirectory();
         try
         {
             var signed = Encoding.UTF8.GetBytes("the image the release key signed");
             var served = Encoding.UTF8.GetBytes("a different image on the wire");
-            using var client = new HttpClient(new StubHttpHandler(request =>
-            {
-                var path = request.RequestUri!.AbsolutePath;
-                if (path.EndsWith("lastversion.link", StringComparison.OrdinalIgnoreCase))
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ImageUrl) };
-                if (path.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase))
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Sha256Hex(signed)) };
-                if (path.EndsWith(".sig", StringComparison.OrdinalIgnoreCase))
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Sign(signed)) };
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(served) };
-            }));
+            using var client = CreateClient(Sign(signed), served);
 
-            var result = await new LiveImagePreparationService(client, TestKey).PrepareFromIndexAsync(cacheRoot);
+            var result = await NewService(client).PrepareFromIndexAsync(cacheRoot);
 
             result.Success.Should().BeFalse();
             result.ErrorMessageKey.Should().Be(LiveImagePreparationService.ChecksumFailedKey);
-            File.Exists(Path.Combine(cacheRoot, "latest.iso")).Should().BeFalse();
+            File.Exists(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso")).Should().BeFalse();
+        }
+        finally
+        {
+            Directory.Delete(cacheRoot, true);
+        }
+    }
+
+    [Fact]
+    public async Task AnImageWhoseNameStatesNoVersionIsRefused()
+    {
+        // The statement's version must be the one the offered name carries; a name that
+        // carries none can match no statement.
+        var cacheRoot = CreateTempDirectory();
+        try
+        {
+            var image = Encoding.UTF8.GetBytes("an image");
+            var signed = TestPrivateKeyOwner.SignImage(image, "latest.iso", "1.1.45");
+            var requested = new List<Uri>();
+            using var client = new HttpClient(new StubHttpHandler(request =>
+            {
+                requested.Add(request.RequestUri!);
+                var path = request.RequestUri!.AbsolutePath;
+                HttpContent content = path.EndsWith("lastversion.link", StringComparison.OrdinalIgnoreCase)
+                    ? new StringContent("https://dextoros.com/public/latest.iso")
+                    : path.EndsWith(ImageSigningKey.StatementSuffix, StringComparison.OrdinalIgnoreCase)
+                        ? new ByteArrayContent(signed.Statement)
+                        : path.EndsWith(ImageSigningKey.SignatureSuffix, StringComparison.OrdinalIgnoreCase)
+                            ? new ByteArrayContent(signed.SignatureFile)
+                            : new ByteArrayContent(image);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            }));
+
+            var result = await NewService(client).PrepareFromIndexAsync(cacheRoot);
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessageKey.Should().Be(LiveImagePreparationService.SignatureFailedKey);
+            requested.Should().NotContain(new Uri("https://dextoros.com/public/latest.iso"));
         }
         finally
         {
@@ -377,8 +399,8 @@ public sealed class LiveImagePreparationServiceTests
         try
         {
             var current = Encoding.UTF8.GetBytes("current image");
-            using var client = CreateClient(Sha256Hex(current), Sign(current));
-            var service = new LiveImagePreparationService(client, TestKey);
+            using var client = CreateClient(Sign(current));
+            var service = NewService(client);
 
             var result = await service.InspectCacheFromIndexAsync(tempFile);
 
@@ -399,14 +421,14 @@ public sealed class LiveImagePreparationServiceTests
         var imageBytes = Encoding.UTF8.GetBytes("downloaded DexTor image");
         try
         {
-            using var client = CreateClient(Sha256Hex(imageBytes), Sign(imageBytes), imageBytes);
-            var service = new LiveImagePreparationService(client, TestKey);
+            using var client = CreateClient(Sign(imageBytes), imageBytes);
+            var service = NewService(client);
 
             var result = await service.PrepareFromIndexAsync(cacheRoot);
 
             result.Success.Should().BeTrue(result.ErrorMessage);
-            result.LocalImagePath.Should().Be(Path.Combine(cacheRoot, "latest.iso"));
-            result.SigningKey.Should().Contain(TestKey.Fingerprint);
+            result.LocalImagePath.Should().Be(Path.Combine(cacheRoot, "DextorOS_1_1_45.iso"));
+            result.SigningKey.Should().Contain(TestKey.ShortFingerprint);
             File.ReadAllBytes(result.LocalImagePath!).Should().Equal(imageBytes);
             File.Exists(result.LocalImagePath + ".tmp").Should().BeFalse();
         }
@@ -416,17 +438,17 @@ public sealed class LiveImagePreparationServiceTests
         }
     }
 
-    private static HttpClient CreateClient(string sha256, byte[] signature, byte[]? image = null)
+    private static HttpClient CreateClient(SignedStatement signed, byte[]? image = null)
     {
         return new HttpClient(new StubHttpHandler(request =>
         {
             var path = request.RequestUri!.AbsolutePath;
-            HttpContent content = path.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)
-                ? new StringContent(sha256 + "  latest.iso")
-                : path.EndsWith(".sig", StringComparison.OrdinalIgnoreCase)
-                    ? new ByteArrayContent(signature)
+            HttpContent content = path.EndsWith(ImageSigningKey.StatementSuffix, StringComparison.OrdinalIgnoreCase)
+                ? new ByteArrayContent(signed.Statement)
+                : path.EndsWith(ImageSigningKey.SignatureSuffix, StringComparison.OrdinalIgnoreCase)
+                    ? new ByteArrayContent(signed.SignatureFile)
                     : path.EndsWith("lastversion.link", StringComparison.OrdinalIgnoreCase) || image is null
-                        ? new StringContent("https://dextoros.com/public/latest.iso")
+                        ? new StringContent(ImageUrl)
                         : new ByteArrayContent(image);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }));
@@ -468,7 +490,7 @@ public sealed class LiveImagePreparationServiceTests
         {
             var requested = new List<Uri>();
             using var client = IndexNaming(imageUrl, requested);
-            var service = new LiveImagePreparationService(client, TestKey);
+            var service = NewService(client);
 
             var inspection = await service.InspectCacheFromIndexAsync(cacheRoot);
             var preparation = await service.PrepareFromIndexAsync(cacheRoot);
@@ -480,7 +502,7 @@ public sealed class LiveImagePreparationServiceTests
             preparation.ErrorMessageKey.Should().Be(LiveImagePreparationService.UntrustedSourceKey);
             preparation.ErrorMessage.Should().Contain(imageUrl);
             requested.Should().OnlyContain(uri => uri.AbsoluteUri == LiveImagePreparationService.LiveImageSourceIndexUrl,
-                "neither the image nor its .sha256 or .sig is asked for");
+                "neither the image nor its statement or signature is asked for");
             Directory.EnumerateFiles(cacheRoot).Should().BeEmpty();
         }
         finally
@@ -497,12 +519,12 @@ public sealed class LiveImagePreparationServiceTests
         {
             var requested = new List<Uri>();
             using var client = IndexNaming("https://dextoros.com/public/1.1.49/DextorOS_1_1_49.iso", requested);
-            var service = new LiveImagePreparationService(client, TestKey);
+            var service = NewService(client);
 
             var result = await service.InspectCacheFromIndexAsync(cacheRoot);
 
             result.ErrorMessageKey.Should().NotBe(LiveImagePreparationService.UntrustedSourceKey);
-            requested.Should().Contain(new Uri("https://dextoros.com/public/1.1.49/DextorOS_1_1_49.iso.sha256"));
+            requested.Should().Contain(new Uri("https://dextoros.com/public/1.1.49/DextorOS_1_1_49.iso.statement.json"));
         }
         finally
         {
@@ -512,42 +534,58 @@ public sealed class LiveImagePreparationServiceTests
 
 }
 
+/// <summary>
+/// The key's check of a release statement as the launcher uses it. The DXSIG1 algorithm itself
+/// is held to the published vectors in <see cref="Dxsig1Tests"/>.
+/// </summary>
 public sealed class ImageSigningKeyTests
 {
-    private static readonly ECDsa PrivateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-    private static readonly ImageSigningKey Key = ImageSigningKey.FromPem("Test", PrivateKey.ExportSubjectPublicKeyInfoPem());
-    private static readonly byte[] Digest = SHA256.HashData("DexTor OS image"u8);
+    private static readonly TestReleaseKey PrivateKeyOwner = new("Test");
+    private static readonly ImageSigningKey Key = PrivateKeyOwner.Public;
+    private static readonly SignedStatement Signed = PrivateKeyOwner.SignImage("DexTor OS image"u8.ToArray());
 
     [Fact]
-    public void TheOpensslDerSignatureIsAccepted() =>
-        Key.Verify(Digest, PrivateKey.SignHash(Digest, DSASignatureFormat.Rfc3279DerSequence)).Should().BeTrue();
-
-    [Fact]
-    public void TheRawSignatureIsAccepted() =>
-        Key.Verify(Digest, PrivateKey.SignHash(Digest, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)).Should().BeTrue();
-
-    [Fact]
-    public void ASignatureUploadedAsBase64TextIsAccepted()
+    public void ASignedStatementIsReturnedAsItSays()
     {
-        var text = Convert.ToBase64String(PrivateKey.SignHash(Digest, DSASignatureFormat.Rfc3279DerSequence)) + "\n";
-        Key.Verify(Digest, Encoding.ASCII.GetBytes(text)).Should().BeTrue();
+        var statement = Key.VerifyStatement(Signed.Statement, Signed.SignatureFile);
+
+        statement.Should().Be(Signed.Content);
+        statement!.Describes(Signed.Content.Size, SHA256.HashData("DexTor OS image"u8), SHA512.HashData("DexTor OS image"u8)).Should().BeTrue();
     }
 
     [Fact]
-    public void AnotherImageOrAnotherKeyIsRejected()
+    public void AnotherStatementAnotherKeyOrAnotherDomainIsRejected()
     {
-        var signature = PrivateKey.SignHash(Digest, DSASignatureFormat.Rfc3279DerSequence);
-        Key.Verify(SHA256.HashData("another image"u8), signature).Should().BeFalse();
-        using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        Key.Verify(Digest, stranger.SignHash(Digest, DSASignatureFormat.Rfc3279DerSequence)).Should().BeFalse();
-        Key.Verify(Digest, new byte[ImageSigningKey.MaxSignatureBytes + 1]).Should().BeFalse();
-        Key.Verify(Digest, "not a signature"u8).Should().BeFalse();
+        var other = PrivateKeyOwner.SignImage("another image"u8.ToArray());
+        var stranger = new TestReleaseKey("Stranger").SignImage("DexTor OS image"u8.ToArray());
+        var otherDomain = ImageSigningKey.EncodeSignatureFile(PrivateKeyOwner.SignBytes(Signed.Statement, "dextor/other/v1"));
+
+        Key.VerifyStatement(other.Statement, Signed.SignatureFile).Should().BeNull();
+        Key.VerifyStatement(Signed.Statement, stranger.SignatureFile).Should().BeNull();
+        Key.VerifyStatement(Signed.Statement, otherDomain).Should().BeNull();
+    }
+
+    [Fact]
+    public void ASignatureFileInAnyOtherFormThanThePublishedOneIsRejected()
+    {
+        var text = Encoding.ASCII.GetString(Signed.SignatureFile);
+        var raw = Convert.FromBase64String(text.TrimEnd('\n'));
+
+        Signed.SignatureFile.Length.Should().Be(ImageSigningKey.SignatureFileBytes);
+        Key.VerifyStatement(Signed.Statement, raw).Should().BeNull("the raw signature is not the published file");
+        Key.VerifyStatement(Signed.Statement, Encoding.ASCII.GetBytes(text.TrimEnd('\n'))).Should().BeNull("no line feed");
+        Key.VerifyStatement(Signed.Statement, Encoding.ASCII.GetBytes(text.TrimEnd('\n') + "\r\n")).Should().BeNull("CR LF");
+        Key.VerifyStatement(Signed.Statement, Encoding.ASCII.GetBytes(text + "\n")).Should().BeNull("two line feeds");
+        Key.VerifyStatement(Signed.Statement, []).Should().BeNull();
     }
 
     [Fact]
     public void TheReleaseKeyIsBuiltInWithItsFingerprint()
     {
         ImageSigningKey.Release.Name.Should().Be("DexTor OS Release");
-        ImageSigningKey.Release.Fingerprint.Should().Be("E246 B0C5 33BA 5EE8 939A 45FC 3C38 F706 E288 E56D");
+        ImageSigningKey.Release.ShortFingerprint.Should().Be("2A91 41FA D749 F41F F543 0A24 192B 4235 2694 B598");
+        using var client = new HttpClient();
+        new LiveImagePreparationService(client, versionLedger: new ImageVersionLedger(Path.Combine(Path.GetTempPath(), "dextor_live_image_tests", $"{Path.GetRandomFileName()}.json")))
+            .SigningKeyDescription.Should().Be("DexTor OS Release · 2A91 41FA D749 F41F F543 0A24 192B 4235 2694 B598");
     }
 }

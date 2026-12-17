@@ -33,6 +33,14 @@ public static class IsoBootPayloadExtractor
     public static IsoBootPayloadInfo Inspect(string isoPath)
     {
         using var isoStream = File.OpenRead(isoPath);
+        return Inspect(isoStream);
+    }
+
+    /// <summary>Inspects an already open image, so a verified file is not opened by path again.</summary>
+    public static IsoBootPayloadInfo Inspect(Stream isoStream)
+    {
+        ArgumentNullException.ThrowIfNull(isoStream);
+        isoStream.Position = 0;
         using var iso = new CDReader(isoStream, true);
         foreach (var required in RequiredIsoFiles)
         {

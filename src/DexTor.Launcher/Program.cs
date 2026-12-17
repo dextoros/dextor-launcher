@@ -16,7 +16,19 @@ namespace DexTor.Launcher;
 
 public static class Program
 {
-    private static readonly SessionHostService SessionHostService = new();
+    // Created on first use, not when the type loads: the elevated copies of the launcher
+    // (--provision, --enable-whpx) never start a VM and must not set one up. The portable
+    // launcher is a single file that unpacks nothing, so the QEMU manifest it carries is
+    // handed over by path (PortableRuntimeManifest); a folder build keeps the default.
+    // A stick that lost the release signature of its image gets it back from dextoros.com
+    // when the image is the current release; see SystemImageTrust.
+    // The portable file also names where its QEMU is: its own cache, never a folder beside it.
+    private static readonly Lazy<SessionHostService> LazySessionHost = new(() => new SessionHostService(
+        runtimeRoot: PortableRuntimeManifest.RuntimeRoot(DexTorStorage.Runtime),
+        runtimeManifestPath: PortableRuntimeManifest.Prepare(AppContext.BaseDirectory, DexTorStorage.Runtime),
+        signatureSource: new PublishedImageSignatureSource()));
+
+    private static SessionHostService SessionHostService => LazySessionHost.Value;
 
     private static Func<string, ILocalizer, MessageBoxButtons, DialogResult> ShowConfirmationCallback = ShowConfirmation;
     private static Func<string, ILocalizer, MessageBoxIcon, int> ShowActionMessageCallback = ShowActionMessage;
@@ -36,12 +48,15 @@ public static class Program
         // in this mode; no window, mutex or wizard state exists yet, and none is created.
         if (args.Length > 0 && string.Equals(args[0], DexTor.Provisioner.ProvisionerCommand.ModeArgument, StringComparison.OrdinalIgnoreCase))
         {
+            // Elevated from here on: no library is looked for beside the launcher.
+            ProcessHardening.RestrictLibrarySearchToSystem32();
             return DexTor.Provisioner.ProvisionerCommand.RunAsync(args[1..]).GetAwaiter().GetResult();
         }
 
         // The Store launcher's elevated copy that only turns on Windows Hypervisor Platform.
         if (args.Length > 0 && string.Equals(args[0], ElevatedWhpxEnabler.ModeArgument, StringComparison.OrdinalIgnoreCase))
         {
+            ProcessHardening.RestrictLibrarySearchToSystem32();
             return TryEnableVirtualization() ? 0 : 1;
         }
 
@@ -72,6 +87,9 @@ public static class Program
         // Only one launcher runs, so nothing of ours is downloading or unpacking now:
         // partial files a killed run left behind are garbage and are removed first.
         TemporaryCacheCleaner.Clean(dextorCacheRoot, DateTime.UtcNow);
+        // Screendumps of the guest's screen a crash, a kill or a power loss left behind - in
+        // the private display folder and in %TEMP%, where launchers up to 0.1.46 wrote them.
+        ScreendumpFiles.SweepAtStart();
         // Shortcuts and uninstall entries an earlier QEMU unpack left on this PC.
         QemuInstallerTraces.Remove(DexTorStorage.Runtime);
         QemuInstallerTraces.Remove(Path.Combine(DexTorStorage.LegacyTempRoot, "Runtime"));
@@ -88,8 +106,34 @@ public static class Program
         var wizardHandle = IntPtr.Zero;
         using var curtain = new BootCurtain();
         SessionHostService.BootCurtain = curtain;
+        // Updating DexTor OS on a stick while keeping its Secure Storage, and putting back a
+        // storage an interrupted update left in %LOCALAPPDATA%\DexTor\storage-backup.
+        var storageUpdate = new StorageKeepingUpdate
+        {
+            BackupRoot = DexTorStorage.StorageBackup,
+            InspectDrives = UsbDiscoveryService.InspectPhysicalUsbDrivesAsync,
+            Provision = (usb, image, keep, progress) => RunWizardCreateAsync(usb, image, progress, keep),
+            // The same ownership a start of DexTor OS takes: no VM may be using the storage.
+            AcquireSession = dataImagePath =>
+            {
+                var claim = DexTor.Qemu.DexTorSessionLock.TryAcquire(DexTor.Qemu.DexTorSessionIdentity.ForDataImage(dataImagePath));
+                return claim.Lock ?? throw new InvalidOperationException(DexTor.Qemu.DexTorSessionLock.DescribeRefusal(claim));
+            }
+        };
         var dependencies = new LauncherWizardDependencies
         {
+            CheckOsUpdate = (usbRoot, token) => OsUpdateCheck.CheckAsync(
+                usbRoot,
+                imageService.QueryPublishedReleaseAsync,
+                ImageVersionLedger.ForCurrentUser(),
+                OsUpdateCheckTimeout,
+                token),
+            UpdateUsb = storageUpdate.UpdateAsync,
+            FindPendingStorageBackups = storageUpdate.FindPending,
+            ReconcileStorageBackups = usbRoot => storageUpdate.ReconcileWithStick(usbRoot),
+            DeleteStorageBackup = storageUpdate.Delete,
+            StickHoldsStorage = storageUpdate.HoldsStorage,
+            RestoreStorageToUsb = storageUpdate.RestoreAsync,
             // The evaluator does its network and virtualization probes synchronously, for
             // up to several seconds. On the UI thread that froze a half-built page on
             // screen, so it runs on the pool and the wizard keeps painting.
@@ -103,6 +147,7 @@ public static class Program
             InspectImage = preparationService.InspectAsync,
             PrepareImage = preparationService.PrepareAsync,
             InspectUsbDrives = UsbDiscoveryService.InspectPhysicalUsbDrivesAsync,
+            FindDexTorUsb = () => UsbDiscoveryService.DetectDextorUsb(UsbDiscoveryService.DetectRemovableRootDrives()),
             MeasureUsbSpeed = UsbDiscoveryService.MeasureAccessSpeedCachedAsync,
             PrepareHostForCreation = usb =>
             {
@@ -130,7 +175,10 @@ public static class Program
                 localizer,
                 // An external hard disk is erased only after an explicit "I understand".
                 usb.IsExternalDisk ? localizer.T("launcher.wizard.usb.acknowledge") : null),
-            CreateUsb = RunWizardCreateAsync,
+            // The wizard hands the prepared image over as a value (CreateUsbFromImage); a start
+            // without one has nothing to write.
+            CreateUsb = (usb, progress) => RunWizardCreateAsync(usb, image: null, progress),
+            CreateUsbFromImage = RunWizardCreateAsync,
             CancelCreation = UsbProvisionerClient.RequestCancel,
             VerifyDexTorUsb = (path, progress, token) => DexTorUsbReadinessVerifier.VerifyAsync(
                 path, progress, verifySystemImageHash: false, token),
@@ -151,6 +199,8 @@ public static class Program
                 _ = localizer.TryGetLanguage(out var guestLanguage);
                 SessionHostService.GuestLanguage = guestLanguage;
                 SessionHostService.Display = wizardHandle != IntPtr.Zero ? VmDisplayPlanner.ForWindow(wizardHandle) : null;
+                // Again before each start: the cache folder may have been emptied meanwhile.
+                PortableRuntimeManifest.Prepare(AppContext.BaseDirectory, DexTorStorage.Runtime);
                 await SessionHostService.StartAsync(path, progress);
             },
             StopDexTor = progress => SessionHostService.StopAsync(progress),
@@ -161,6 +211,7 @@ public static class Program
             GetSessionState = () => SessionHostService.State,
             GetSessionError = () => SessionHostService.LastError,
             EndedByGuestShutdown = () => SessionHostService.EndedByGuestShutdown,
+            IsDexTorRestarting = () => SessionHostService.IsRestartingGuest,
             StorageShortfall = StorageSpace.Shortfall,
             IsVmPausedForSpace = () => SessionHostService.IsPausedForSpace,
             ResumeDexTor = () => SessionHostService.ResumeAfterSpaceFreedAsync(),
@@ -207,28 +258,73 @@ public static class Program
         await Task.Delay(2500);
     }
 
+    /// <summary>
+    /// Creates the stick from the image the wizard prepared.
+    /// </summary>
+    /// <remarks>
+    /// The image's path, SHA-256 and release signature arrive as values. They used to be read
+    /// back from DEXTOR_RELEASE_* environment variables the wizard had set a moment earlier, so
+    /// a start that did not come from the wizard's image step would have taken whatever the
+    /// launcher's own environment named. The elevated provisioner would still have refused an
+    /// image the release key did not sign; now the question does not arise.
+    /// </remarks>
+    /// <summary>
+    /// How long the question "is there a newer DexTor OS" may take at start before the wizard
+    /// goes on without an answer.
+    /// </summary>
+    internal static readonly TimeSpan OsUpdateCheckTimeout = TimeSpan.FromSeconds(10);
+
+    private static Task<CreatorActionService.CreateUsbResult> RunWizardCreateAsync(
+        UsbDriveSnapshot usb,
+        LiveImagePreparationResult? image,
+        IProgress<CreatorActionService.CreatorStepProgress> progress) => RunWizardCreateAsync(usb, image, progress, keep: null);
+
     private static async Task<CreatorActionService.CreateUsbResult> RunWizardCreateAsync(
         UsbDriveSnapshot usb,
-        IProgress<CreatorActionService.CreatorStepProgress> progress)
+        LiveImagePreparationResult? image,
+        IProgress<CreatorActionService.CreatorStepProgress> progress,
+        UsbStorageKeep? keep)
     {
-        var usbRootPath = !string.IsNullOrWhiteSpace(usb.RootPath)
-            ? usb.RootPath
-            : usb.PhysicalIdentity is { } identity
-                ? $"PhysicalDrive{identity.DiskNumber}"
-                : string.Empty;
+        if (usb.PhysicalIdentity is not null)
+        {
+            if (image is not { Success: true, LocalImagePath: { Length: > 0 } imagePath, SourceSha256: { Length: > 0 } imageSha256 })
+            {
+                return new CreatorActionService.CreateUsbResult(
+                    false,
+                    usb.RootPath ?? string.Empty,
+                    CreatorActionService.CreateTransaction(),
+                    "No verified DexTor OS image was prepared.",
+                    CreatorStep.PrepareRelease,
+                    "launcher.create.error.release",
+                    new Dictionary<string, string> { ["error"] = "no verified image" },
+                    // Nothing was started, and it is said: a saved storage is not kept for a
+                    // write that never began.
+                    ErrorSafetyMessageKey: "launcher.create.error.safety.unchanged",
+                    UsbProvenUnchanged: true);
+            }
+
+            // The signed release statement the image was accepted with. The elevated
+            // provisioner checks it again itself and writes nothing without it.
+            var created = await UsbProvisionerClient.CreateAsync(usb, imagePath, imageSha256, progress, image.StatementBase64, image.SignatureBase64, keep);
+            InstallImageSignature(created);
+            return created;
+        }
+
+        // No physical disk behind the selection: the unelevated developer flow, which copies a
+        // release named by DEXTOR_RELEASE_SOURCE into a folder. A stick made this way carries no
+        // signature and is refused at start unless its image is a signed release.
+        if (image is { LocalImagePath: { Length: > 0 } } prepared)
+        {
+            Environment.SetEnvironmentVariable(CreatorActionService.ReleaseSourceEnvVar, prepared.LocalImagePath);
+            Environment.SetEnvironmentVariable(CreatorActionService.ReleaseSha256EnvVar, prepared.SourceSha256);
+            Environment.SetEnvironmentVariable(CreatorActionService.ReleaseCacheEnvVar, DexTorStorage.Release);
+        }
+
+        var usbRootPath = usb.RootPath ?? string.Empty;
         var transaction = CreatorActionService.TryLoadTransaction(usbRootPath) ?? CreatorActionService.CreateTransaction();
         if (CreatorActionService.TryGetReleaseConfigFromEnvironment(out var releaseInfo, out var errorMessageKey)
             && releaseInfo is not null)
         {
-            if (usb.PhysicalIdentity is not null)
-            {
-                return await UsbProvisionerClient.CreateAsync(
-                    usb,
-                    UsbProvisionerClient.ResolveSystemImagePath(releaseInfo),
-                    releaseInfo.Sha256,
-                    progress);
-            }
-
             return await CreatorActionService.RunCreateFlowWithReleaseAsync(
                 usbRootPath,
                 releaseInfo.Source,
@@ -260,6 +356,20 @@ public static class Program
             stepDelayMs: 130,
             transaction: transaction));
     }
+
+    /// <summary>
+    /// Puts the signed release statement kept from the download next to the image on a stick just
+    /// created, so the stick starts on any computer without asking the network for it.
+    /// </summary>
+    /// <remarks>
+    /// Done here, by the launcher itself and without administrator rights, once the elevated
+    /// provisioner has finished. Nothing depends on it succeeding: a stick without the files
+    /// is given them at its first start, from this computer's cache or from dextoros.com.
+    /// </remarks>
+    internal static bool InstallImageSignature(CreatorActionService.CreateUsbResult created, SystemImageTrust? trust = null) =>
+        created is { Success: true, UsbSystemImagePath: { Length: > 0 } image, SystemImageSha256: { Length: > 0 } sha256 }
+        && !string.IsNullOrWhiteSpace(created.UsbRootPath)
+        && (trust ?? SystemImageTrust.ForRelease(published: null)).TryInstallFromHostCache(created.UsbRootPath, image, sha256);
 
     private static LauncherContext ResolveLauncherContext(PreflightReport preflight)
     {
@@ -904,7 +1014,7 @@ public static class Program
     {
         try
         {
-            var info = new ProcessStartInfo("shutdown", "/r /t 0")
+            var info = new ProcessStartInfo(SystemTools.Shutdown, "/r /t 0")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true

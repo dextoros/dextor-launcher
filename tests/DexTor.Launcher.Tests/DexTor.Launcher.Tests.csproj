@@ -17,4 +17,11 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="FluentAssertions" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The one test release key: see tests/Shared/TestReleaseKey.cs. -->
+    <Compile Include="../Shared/TestReleaseKey.cs" Link="Shared/TestReleaseKey.cs" />
+    <!-- The DXSIG1 known-answer vectors; see tests/Shared/Vectors/README.md. -->
+    <None Include="../Shared/Vectors/dxsig1.json" Link="Vectors/dxsig1.json" CopyToOutputDirectory="PreserveNewest" />
+    <Using Include="DexTor.TestSupport" />
+  </ItemGroup>
 </Project>

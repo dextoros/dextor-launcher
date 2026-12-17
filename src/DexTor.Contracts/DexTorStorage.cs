@@ -56,6 +56,22 @@ public static class DexTorStorage
 
     public static string Journal => Path.Combine(Provisioning, "journal");
 
+    /// <summary>
+    /// Where Secure Storage is kept while a stick is rewritten with a newer DexTor OS:
+    /// <c>%LOCALAPPDATA%\DexTor\storage-backup</c>.
+    /// </summary>
+    /// <remarks>
+    /// Not a cache. No cleanup pass may look inside it: after the stick is erased, what is here
+    /// is the only copy of the person's storage until it is back on a stick and verified.
+    /// </remarks>
+    public static string StorageBackup => StorageBackupUnder(Root);
+
+    /// <summary>The backup folder's name inside <see cref="Root"/>.</summary>
+    public const string StorageBackupFolder = "storage-backup";
+
+    /// <summary>The backup folder for a given DexTor root.</summary>
+    public static string StorageBackupUnder(string root) => Path.Combine(root, StorageBackupFolder);
+
     /// <summary>Where earlier launchers kept the same caches.</summary>
     public static string LegacyTempRoot => Path.Combine(Path.GetTempPath(), "DexTor");
 }

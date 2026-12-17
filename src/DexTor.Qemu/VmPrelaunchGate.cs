@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using DexTor.Contracts;
 
@@ -12,7 +11,7 @@ public enum SystemImageLocation
 
 public sealed record ResolvedSystemImage(string Path, SystemImageLocation Location);
 
-public sealed class VmPrelaunchException : InvalidOperationException
+public class VmPrelaunchException : InvalidOperationException
 {
     public VmPrelaunchException(string message) : base(message)
     {
@@ -21,28 +20,9 @@ public sealed class VmPrelaunchException : InvalidOperationException
 
 public static class VmPrelaunchGate
 {
-    public static ResolvedSystemImage ResolveSystemImage(SessionStartRequest request)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        ValidateSha256(request.ExpectedSystemImageSha256);
-
-        if (HasExpectedHash(request.PreferredSystemImagePath, request.ExpectedSystemImageSha256))
-        {
-            return new ResolvedSystemImage(
-                Path.GetFullPath(request.PreferredSystemImagePath),
-                SystemImageLocation.TemporaryCache);
-        }
-
-        if (HasExpectedHash(request.UsbSystemImagePath, request.ExpectedSystemImageSha256))
-        {
-            return new ResolvedSystemImage(
-                Path.GetFullPath(request.UsbSystemImagePath),
-                SystemImageLocation.UsbFallback);
-        }
-
-        throw new VmPrelaunchException(
-            "Neither the temporary system image nor the USB fallback matches the verified SHA-256.");
-    }
+    // Which system image is booted is decided by SystemImageTrust (DexTor.SessionHost): the
+    // image's own SHA-256 must carry the release key's signature. Comparing it with the hash
+    // written in device.json, as this gate used to, trusted the stick about itself.
 
     public static FileStream AcquireDataImageLease(string dataImagePath)
     {
@@ -73,6 +53,23 @@ public static class VmPrelaunchGate
         }
     }
 
+    /// <summary>
+    /// The runtime's layout, and then every file of it against <paramref name="pins"/> - the
+    /// SHA-256 list compiled into the launcher - so a file changed in place is not started.
+    /// </summary>
+    public static string ValidateRuntime(string runtimeDirectory, string manifestPath, QemuRuntimePins pins)
+    {
+        ArgumentNullException.ThrowIfNull(pins);
+        var executablePath = ValidateRuntime(runtimeDirectory, manifestPath);
+        if (pins.Verify(runtimeDirectory) is { } failure)
+        {
+            throw new VmPrelaunchException(failure);
+        }
+
+        return executablePath;
+    }
+
+    /// <summary>The runtime's layout only: the files its manifest requires are there.</summary>
     public static string ValidateRuntime(string runtimeDirectory, string manifestPath)
     {
         if (!Directory.Exists(runtimeDirectory) || !File.Exists(manifestPath))
@@ -141,26 +138,6 @@ public static class VmPrelaunchGate
                     : string.Empty)
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .ToArray();
-    }
-
-    private static bool HasExpectedHash(string path, string expectedSha256)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-        {
-            return false;
-        }
-
-        using var stream = File.OpenRead(path);
-        var actual = Convert.ToHexString(SHA256.HashData(stream));
-        return string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void ValidateSha256(string sha256)
-    {
-        if (sha256.Length != 64 || sha256.Any(character => !Uri.IsHexDigit(character)))
-        {
-            throw new VmPrelaunchException("The expected system image SHA-256 is invalid.");
-        }
     }
 
     private static string ResolveContainedPath(string runtimeDirectory, string relativePath)

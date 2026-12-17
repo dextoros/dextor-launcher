@@ -15,6 +15,7 @@ nothing in the PolyForm terms limits the rights those licenses give you.
 | [.NET runtime and Windows Desktop runtime](#net-runtime-and-microsoftextensions) | 10.0 | MIT | included | included | included |
 | [Microsoft.Extensions.Logging](#net-runtime-and-microsoftextensions) | 9.0.0 | MIT | included | included | included |
 | [DiscUtils](#discutils) | 0.16.13 | MIT | included | included | included |
+| [Bouncy Castle](#bouncy-castle) | 2.7.0 | MIT | included | included | included |
 | [Inter typeface](#inter) | 4.1 | SIL OFL 1.1 | included | included | included |
 | [QEMU](#qemu) | 11.1.0 | GPL-2.0-or-later and others | **downloaded on first use**, not included | included in `SignedRelease` builds | included |
 | [WiX Toolset](#wix-toolset) | 6.0.2 | MS-RL | not used | bootstrapper engine and theme | not used |
@@ -95,6 +96,36 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
+
+## Bouncy Castle
+
+DexTor uses the Bouncy Castle C# cryptography library (`BouncyCastle.Cryptography`) to check
+the DXSIG1 signature of a DexTor OS image's release statement: Ed25519 and ML-DSA-65 (FIPS 204),
+both required. It does the check itself, so the result does not depend on what the Windows
+build offers.
+
+- Project: https://www.bouncycastle.org/, source https://github.com/bcgit/bc-csharp
+- Version: 2.7.0, source commit `4007498b13582d90ee1eda5d9920c324428b98b3`
+- License: MIT
+
+```text
+Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sub license, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions: The above copyright notice and this
+permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+---
 
 ## Inter
 

@@ -83,7 +83,13 @@ internal static class LauncherBranding
         new("pt-BR", "Português (Brasil)"),
         new("pl", "Polski"),
         new("tr", "Türkçe"),
-        new("zh-CN", "简体中文")
+        new("zh-CN", "简体中文"),
+        new("id", "Bahasa Indonesia"),
+        new("it", "Italiano"),
+        new("vi", "Tiếng Việt"),
+        new("hi", "हिन्दी"),
+        new("ja", "日本語"),
+        new("ko", "한국어")
     ];
 
     /// <summary>The language list, set to the current language, reporting a choice to <paramref name="languageChanged"/>.</summary>

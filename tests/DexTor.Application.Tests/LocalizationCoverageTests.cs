@@ -26,6 +26,12 @@ public partial class LocalizationCoverageTests
     [InlineData("pl")]
     [InlineData("tr")]
     [InlineData("zh-CN")]
+    [InlineData("id")]
+    [InlineData("it")]
+    [InlineData("vi")]
+    [InlineData("hi")]
+    [InlineData("ja")]
+    [InlineData("ko")]
     public void EveryOtherLanguageTranslatesEveryStringWithTheSamePlaceholders(string language)
     {
         // Only step names and headings used to be translated here; the pages showed English.
@@ -48,7 +54,7 @@ public partial class LocalizationCoverageTests
     [Fact]
     public void FallbackLanguageIsEnglish()
     {
-        LocaleCatalog.GetSupportedLanguage("ja-JP").Should().Be(Localizer.DefaultLanguage);
+        LocaleCatalog.GetSupportedLanguage("nl-NL").Should().Be(Localizer.DefaultLanguage);
     }
 
     [Fact]
@@ -69,6 +75,12 @@ public partial class LocalizationCoverageTests
     [InlineData("pl-PL", "pl")]
     [InlineData("tr-TR", "tr")]
     [InlineData("zh-Hans", "zh-CN")]
+    [InlineData("id-ID", "id")]
+    [InlineData("it-IT", "it")]
+    [InlineData("vi-VN", "vi")]
+    [InlineData("hi-IN", "hi")]
+    [InlineData("ja-JP", "ja")]
+    [InlineData("ko-KR", "ko")]
     public void ExtendedLocaleResolvesRegionalCulture(string culture, string expected)
     {
         LocaleCatalog.GetSupportedLanguage(culture).Should().Be(expected);
@@ -99,7 +111,7 @@ public partial class LocalizationCoverageTests
             "launcher.wizard.vm.usb_removed_title", "launcher.wizard.vm.usb_removed_message"
         ];
 
-        foreach (var language in new[] { "de", "es", "fr", "pt-BR", "pl", "tr", "zh-CN" })
+        foreach (var language in new[] { "de", "es", "fr", "pt-BR", "pl", "tr", "zh-CN", "id", "it", "vi", "hi", "ja", "ko" })
         {
             LocaleCatalog.GetLocalizationKeys(language).Should().Contain(requiredKeys);
         }

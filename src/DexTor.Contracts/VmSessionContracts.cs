@@ -31,7 +31,10 @@ public sealed record SessionStartRequest(
     // The Windows time zone as an IANA name (Europe/Berlin), handed to the guest through
     // fw_cfg like the locale. Null when Windows' zone has no IANA name: the guest keeps
     // its own. The VM clock itself stays in UTC.
-    string? GuestTimeZone = null);
+    string? GuestTimeZone = null,
+    // Windows' Num Lock at the VM start, "on" or "off", handed to the guest through fw_cfg
+    // opt/org.dextoros/numlock. Null when it cannot be read: the guest turns Num Lock on.
+    string? GuestNumLock = null);
 
 public static class VmSessionSerializer
 {

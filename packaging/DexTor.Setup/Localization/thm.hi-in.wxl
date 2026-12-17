@@ -1,0 +1,74 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- WixStdBA strings for DexTor OS Setup, hi-in. Loaded by the BA for Windows UI language 1081; English is thm.en-us.wxl. -->
+<WixLocalization Culture="hi-IN" Language="1081" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="[WixBundleName] सेटअप" />
+  <String Id="Title" Value="[WixBundleName]" />
+  <String Id="CheckingForUpdatesLabel" Value="अपडेट की जाँच की जा रही है" />
+  <String Id="UpdateButton" Value="संस्करण [WixStdBAUpdateAvailable] में अपडेट करें(&amp;U)" />
+  <String Id="InstallHeader" Value="स्वागत है" />
+  <String Id="InstallMessage" Value="सेटअप DexTor Launcher इंस्टॉल करेगा - वह ऐप जो DexTor OS वाली USB ड्राइव बनाता है और उसे शुरू करता है। DexTor OS स्वयं इस कंप्यूटर पर इंस्टॉल नहीं किया जाता।" />
+  <String Id="InstallMessageOptions" Value="सेटअप आपके कंप्यूटर पर [WixBundleName] इंस्टॉल करेगा। जारी रखने के लिए &quot;इंस्टॉल करें&quot;, इंस्टॉलेशन विकल्प सेट करने के लिए &quot;विकल्प&quot;, या बाहर निकलने के लिए &quot;रद्द करें&quot; पर क्लिक करें।" />
+  <String Id="InstallVersion" Value="संस्करण [WixBundleVersion]" />
+  <String Id="ConfirmCancelMessage" Value="क्या आप वाकई रद्द करना चाहते हैं?" />
+  <String Id="DesktopShortcut" Value="डेस्कटॉप पर शॉर्टकट बनाएँ" />
+  <String Id="BadgeBeta" Value="बीटा" />
+  <String Id="ProgressMessage" Value="सेटअप पूरा होने तक यह विंडो खुली रखें।" />
+  <String Id="ProgressWorking" Value="इंस्टॉल हो रहा है..." />
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="पिछला संस्करण" />
+  <String Id="HelpHeader" Value="सेटअप सहायता" />
+  <String Id="HelpText" Value="/install | /repair | /uninstall | /layout [directory] - इंस्टॉल, सुधार या अनइंस्टॉल करता है, या&#xA;   directory में बंडल की पूरी स्थानीय कॉपी बनाता है। डिफ़ॉल्ट रूप से इंस्टॉल होता है।&#xA;&#xA;/passive | /quiet - बिना संकेतों के न्यूनतम UI दिखाता है, या कोई UI और&#xA;   संकेत नहीं दिखाता। डिफ़ॉल्ट रूप से UI और सभी संकेत दिखाए जाते हैं।&#xA;&#xA;/norestart   - पुनः प्रारंभ करने के सभी प्रयास रोकता है। डिफ़ॉल्ट रूप से पुनः प्रारंभ से पहले UI पूछता है।&#xA;/log log.txt - किसी विशिष्ट फ़ाइल में लॉग लिखता है। डिफ़ॉल्ट रूप से लॉग फ़ाइल %TEMP% में बनाई जाती है।" />
+  <String Id="HelpCloseButton" Value="बंद करें(&amp;C)" />
+  <String Id="InstallLicenseLinkText" Value="&quot;इंस्टॉल करें&quot; पर क्लिक करके आप [WixBundleName] की &lt;a href=&quot;#&quot;&gt;लाइसेंस शर्तें&lt;/a&gt; स्वीकार करते हैं।" />
+  <String Id="InstallOptionsButton" Value="विकल्प(&amp;O)" />
+  <String Id="InstallInstallButton" Value="इंस्टॉल करें(&amp;I)" />
+  <String Id="InstallCancelButton" Value="रद्द करें(&amp;C)" />
+  <String Id="OptionsHeader" Value="सेटअप विकल्प" />
+  <String Id="OptionsLocationLabel" Value="इंस्टॉल स्थान:" />
+  <String Id="OptionsBrowseButton" Value="ब्राउज़ करें(&amp;B)" />
+  <String Id="OptionsOkButton" Value="ठीक है(&amp;O)" />
+  <String Id="OptionsCancelButton" Value="रद्द करें(&amp;C)" />
+  <String Id="ProgressHeader" Value="सेटअप प्रगति" />
+  <String Id="ProgressLabel" Value="संसाधित हो रहा है:" />
+  <String Id="OverallProgressPackageText" Value="प्रारंभ किया जा रहा है..." />
+  <String Id="ProgressCancelButton" Value="रद्द करें(&amp;C)" />
+  <String Id="ModifyHeader" Value="सेटअप संशोधित करें" />
+  <String Id="ModifyRepairButton" Value="सुधारें(&amp;R)" />
+  <String Id="ModifyUninstallButton" Value="अनइंस्टॉल करें(&amp;U)" />
+  <String Id="ModifyCancelButton" Value="रद्द करें(&amp;C)" />
+  <String Id="SuccessHeader" Value="सेटअप सफल रहा" />
+  <String Id="SuccessCacheHeader" Value="कैश सफलतापूर्वक पूरा हुआ" />
+  <String Id="SuccessInstallHeader" Value="इंस्टॉलेशन सफलतापूर्वक पूरा हुआ" />
+  <String Id="SuccessLayoutHeader" Value="लेआउट सफलतापूर्वक पूरा हुआ" />
+  <String Id="SuccessModifyHeader" Value="संशोधन सफलतापूर्वक पूरा हुआ" />
+  <String Id="SuccessRepairHeader" Value="सुधार सफलतापूर्वक पूरा हुआ" />
+  <String Id="SuccessUninstallHeader" Value="अनइंस्टॉल सफलतापूर्वक पूरा हुआ" />
+  <String Id="SuccessUnsafeUninstallHeader" Value="अनइंस्टॉल सफलतापूर्वक पूरा हुआ" />
+  <String Id="SuccessLaunchButton" Value="▶  लॉन्च करें(&amp;L)" />
+  <String Id="SuccessRestartText" Value="सॉफ़्टवेयर का उपयोग करने से पहले आपको अपना कंप्यूटर पुनः प्रारंभ करना होगा।" />
+  <String Id="SuccessUninstallRestartText" Value="सॉफ़्टवेयर को हटाना पूरा करने के लिए आपको अपना कंप्यूटर पुनः प्रारंभ करना होगा।" />
+  <String Id="SuccessRestartButton" Value="पुनः प्रारंभ करें(&amp;R)" />
+  <String Id="SuccessCloseButton" Value="बंद करें(&amp;C)" />
+  <String Id="FailureHeader" Value="सेटअप विफल रहा" />
+  <String Id="FailureCacheHeader" Value="कैश विफल रहा" />
+  <String Id="FailureInstallHeader" Value="सेटअप विफल रहा" />
+  <String Id="FailureLayoutHeader" Value="लेआउट विफल रहा" />
+  <String Id="FailureModifyHeader" Value="संशोधन विफल रहा" />
+  <String Id="FailureRepairHeader" Value="सुधार विफल रहा" />
+  <String Id="FailureUninstallHeader" Value="अनइंस्टॉल विफल रहा" />
+  <String Id="FailureUnsafeUninstallHeader" Value="अनइंस्टॉल विफल रहा" />
+  <String Id="FailureHyperlinkLogText" Value="एक या अधिक समस्याओं के कारण सेटअप विफल रहा। कृपया समस्याएँ ठीक करें और फिर सेटअप दोबारा चलाएँ। अधिक जानकारी के लिए &lt;a href=&quot;#&quot;&gt;लॉग फ़ाइल&lt;/a&gt; देखें।" />
+  <String Id="FailureRestartText" Value="सॉफ़्टवेयर का रोलबैक पूरा करने के लिए आपको अपना कंप्यूटर पुनः प्रारंभ करना होगा।" />
+  <String Id="FailureRestartButton" Value="पुनः प्रारंभ करें(&amp;R)" />
+  <String Id="FailureCloseButton" Value="बंद करें(&amp;C)" />
+  <String Id="FilesInUseTitle" Value="उपयोग में फ़ाइलें" />
+  <String Id="FilesInUseLabel" Value="निम्न ऐप्लिकेशन ऐसी फ़ाइलों का उपयोग कर रहे हैं जिन्हें अपडेट करना आवश्यक है:" />
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="ऐप्लिकेशन बंद करें(&amp;A)।" />
+  <String Id="FilesInUseCloseRadioButton" Value="ऐप्लिकेशन बंद करें और उन्हें पुनः प्रारंभ करने का प्रयास करें(&amp;A)।" />
+  <String Id="FilesInUseDontCloseRadioButton" Value="ऐप्लिकेशन बंद न करें(&amp;D)। पुनः प्रारंभ करना आवश्यक होगा।" />
+  <String Id="FilesInUseRetryButton" Value="फिर से प्रयास करें(&amp;R)" />
+  <String Id="FilesInUseIgnoreButton" Value="अनदेखा करें(&amp;I)" />
+  <String Id="FilesInUseExitButton" Value="बाहर निकलें(&amp;X)" />
+  <String Id="SuccessInstalledText" Value="DexTor Launcher इंस्टॉल हो गया है।" />
+  <String Id="SuccessInstalledShortcutText" Value="DexTor Launcher इंस्टॉल हो गया है। डेस्कटॉप पर एक शॉर्टकट जोड़ा गया।" />
+  <String Id="SuccessReadyText" Value="सब तैयार है। DexTor OS वाली USB ड्राइव बनाने के लिए लॉन्चर शुरू करें।" />
+</WixLocalization>

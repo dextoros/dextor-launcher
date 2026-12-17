@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WixStdBA strings for DexTor OS Setup, it-it. Loaded by the BA for Windows UI language 1040; English is thm.en-us.wxl. -->
+<WixLocalization Culture="it-it" Language="1040" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="Installazione di [WixBundleName]" />
+  <String Id="Title" Value="[WixBundleName]" />
+  <String Id="CheckingForUpdatesLabel" Value="Ricerca di aggiornamenti" />
+  <String Id="UpdateButton" Value="&amp;Aggiorna alla versione [WixStdBAUpdateAvailable]" />
+  <String Id="InstallHeader" Value="Benvenuto" />
+  <String Id="InstallMessage" Value="Il programma installa DexTor Launcher, l’app che crea un’unità USB con DexTor OS e lo avvia. DexTor OS non viene installato su questo computer." />
+  <String Id="InstallMessageOptions" Value="Il programma installerà [WixBundleName] su questo computer. Fai clic su Installa per continuare, su Opzioni per impostare le opzioni di installazione o su Annulla per uscire." />
+  <String Id="InstallVersion" Value="Versione [WixBundleVersion]" />
+  <String Id="ConfirmCancelMessage" Value="Vuoi davvero annullare l’installazione?" />
+  <String Id="DesktopShortcut" Value="Crea un collegamento sul desktop" />
+  <String Id="BadgeBeta" Value="BETA" />
+  <String Id="ProgressMessage" Value="Tieni aperta questa finestra fino al termine dell’installazione." />
+  <String Id="ProgressWorking" Value="Installazione in corso..." />
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Versione precedente" />
+  <String Id="HelpHeader" Value="Guida dell’installazione" />
+  <String Id="HelpText" Value="/install | /repair | /uninstall | /layout [cartella] - installa, ripara, disinstalla o&#xA;   crea una copia locale completa del pacchetto nella cartella. L’installazione è l’azione predefinita.&#xA;&#xA;/passive | /quiet - mostra un’interfaccia minima senza richieste oppure nessuna&#xA;   interfaccia. Per impostazione predefinita vengono mostrate l’interfaccia e tutte le richieste.&#xA;&#xA;/norestart - impedisce qualsiasi riavvio. Per impostazione predefinita viene chiesta conferma prima del riavvio.&#xA;/log log.txt - scrive il registro nel file indicato. Per impostazione predefinita il registro viene creato in %TEMP%." />
+  <String Id="HelpCloseButton" Value="&amp;Chiudi" />
+  <String Id="InstallLicenseLinkText" Value="Facendo clic su Installa, accetti le &lt;a href=&quot;#&quot;&gt;condizioni di licenza&lt;/a&gt; di [WixBundleName]." />
+  <String Id="InstallOptionsButton" Value="&amp;Opzioni" />
+  <String Id="InstallInstallButton" Value="&amp;Installa" />
+  <String Id="InstallCancelButton" Value="&amp;Annulla" />
+  <String Id="OptionsHeader" Value="Opzioni di installazione" />
+  <String Id="OptionsLocationLabel" Value="Percorso di installazione:" />
+  <String Id="OptionsBrowseButton" Value="&amp;Sfoglia" />
+  <String Id="OptionsOkButton" Value="&amp;OK" />
+  <String Id="OptionsCancelButton" Value="&amp;Annulla" />
+  <String Id="ProgressHeader" Value="Installazione" />
+  <String Id="ProgressLabel" Value="Elaborazione:" />
+  <String Id="OverallProgressPackageText" Value="Inizializzazione..." />
+  <String Id="ProgressCancelButton" Value="&amp;Annulla" />
+  <String Id="ModifyHeader" Value="Modifica installazione" />
+  <String Id="ModifyRepairButton" Value="&amp;Ripara" />
+  <String Id="ModifyUninstallButton" Value="&amp;Disinstalla" />
+  <String Id="ModifyCancelButton" Value="&amp;Annulla" />
+  <String Id="SuccessHeader" Value="Installazione completata" />
+  <String Id="SuccessCacheHeader" Value="Memorizzazione nella cache completata" />
+  <String Id="SuccessInstallHeader" Value="Installazione completata" />
+  <String Id="SuccessLayoutHeader" Value="Copia del pacchetto creata" />
+  <String Id="SuccessModifyHeader" Value="Modifica completata" />
+  <String Id="SuccessRepairHeader" Value="Riparazione completata" />
+  <String Id="SuccessUninstallHeader" Value="Disinstallazione completata" />
+  <String Id="SuccessUnsafeUninstallHeader" Value="Disinstallazione completata" />
+  <String Id="SuccessLaunchButton" Value="▶  &amp;Avvia" />
+  <String Id="SuccessRestartText" Value="Devi riavviare il computer prima di poter usare il software." />
+  <String Id="SuccessUninstallRestartText" Value="Devi riavviare il computer per completare la rimozione del software." />
+  <String Id="SuccessRestartButton" Value="&amp;Riavvia" />
+  <String Id="SuccessCloseButton" Value="&amp;Chiudi" />
+  <String Id="FailureHeader" Value="Installazione non riuscita" />
+  <String Id="FailureCacheHeader" Value="Memorizzazione nella cache non riuscita" />
+  <String Id="FailureInstallHeader" Value="Installazione non riuscita" />
+  <String Id="FailureLayoutHeader" Value="Creazione della copia non riuscita" />
+  <String Id="FailureModifyHeader" Value="Modifica non riuscita" />
+  <String Id="FailureRepairHeader" Value="Riparazione non riuscita" />
+  <String Id="FailureUninstallHeader" Value="Disinstallazione non riuscita" />
+  <String Id="FailureUnsafeUninstallHeader" Value="Disinstallazione non riuscita" />
+  <String Id="FailureHyperlinkLogText" Value="L’installazione non è riuscita. Risolvi il problema e riprova l’installazione. Per ulteriori informazioni, consulta il &lt;a href=&quot;#&quot;&gt;file di registro&lt;/a&gt;." />
+  <String Id="FailureRestartText" Value="Devi riavviare il computer per completare il ripristino del software." />
+  <String Id="FailureRestartButton" Value="&amp;Riavvia" />
+  <String Id="FailureCloseButton" Value="&amp;Chiudi" />
+  <String Id="FilesInUseTitle" Value="File in uso" />
+  <String Id="FilesInUseLabel" Value="Le applicazioni seguenti usano file che devono essere aggiornati:" />
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="Chiudi le &amp;applicazioni." />
+  <String Id="FilesInUseCloseRadioButton" Value="Chiudi le &amp;applicazioni e prova a riavviarle." />
+  <String Id="FilesInUseDontCloseRadioButton" Value="&amp;Non chiudere le applicazioni. Sarà necessario riavviare il computer." />
+  <String Id="FilesInUseRetryButton" Value="&amp;Riprova" />
+  <String Id="FilesInUseIgnoreButton" Value="&amp;Ignora" />
+  <String Id="FilesInUseExitButton" Value="&amp;Esci" />
+  <String Id="SuccessInstalledText" Value="DexTor Launcher è installato." />
+  <String Id="SuccessInstalledShortcutText" Value="DexTor Launcher è installato. È stato aggiunto un collegamento sul desktop." />
+  <String Id="SuccessReadyText" Value="Tutto pronto. Avvia il launcher per creare un’unità USB con DexTor OS." />
+</WixLocalization>

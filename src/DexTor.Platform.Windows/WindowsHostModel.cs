@@ -187,13 +187,15 @@ public sealed partial class WindowsHostProbe : IWindowsHostProbe, IUsbSafety
     {
         try
         {
-            var enableFeature = new ProcessStartInfo("dism.exe")
+            // Full paths: this runs elevated, and a bare name is looked for beside the
+            // launcher first (see SystemTools).
+            var enableFeature = new ProcessStartInfo(DexTor.Contracts.SystemTools.Dism)
             {
                 Arguments = $"/Online /Enable-Feature /All /FeatureName:{WhpxFeatureName} /NoRestart /Quiet",
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            var configureBoot = new ProcessStartInfo("bcdedit.exe")
+            var configureBoot = new ProcessStartInfo(DexTor.Contracts.SystemTools.BcdEdit)
             {
                 Arguments = "/set hypervisorlaunchtype auto",
                 UseShellExecute = false,

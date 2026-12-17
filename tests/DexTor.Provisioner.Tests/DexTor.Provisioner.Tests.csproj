@@ -15,4 +15,9 @@
     <PackageReference Include="DiscUtils.Iso9660" />
     <PackageReference Include="DiscUtils.Fat" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The one test release key: see tests/Shared/TestReleaseKey.cs. -->
+    <Compile Include="../Shared/TestReleaseKey.cs" Link="Shared/TestReleaseKey.cs" />
+    <Using Include="DexTor.TestSupport" />
+  </ItemGroup>
 </Project>

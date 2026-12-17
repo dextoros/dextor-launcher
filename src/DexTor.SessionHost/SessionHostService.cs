@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Security.Cryptography;
 using System.Text.Json;
 using DexTor.Contracts;
 using DexTor.Qemu;
@@ -65,6 +64,11 @@ public interface ISessionHostService
     SessionState State { get; }
 }
 
+/// <summary>What a start trusts: the key the image must be signed with, and the runtime's pinned files.</summary>
+/// <param name="SystemImage">Finds and checks the release signature of the image to boot.</param>
+/// <param name="RuntimePins">Null checks the runtime's layout only; the product always pins.</param>
+internal sealed record SessionTrust(SystemImageTrust SystemImage, QemuRuntimePins? RuntimePins);
+
 public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
 {
     private static readonly Action<ILogger, string, Exception?> LogSessionOwnershipAcquired =
@@ -100,6 +104,7 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
     private readonly IHostVolumeFlusher _flusher;
     private readonly IRemovableDeviceResolver _resolver;
     private readonly IDeviceRemover _remover;
+    private readonly SessionTrust _trust;
 
     private SessionGeneration? _generation;
 
@@ -112,12 +117,18 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
     private string? _lastQmpError;
     private SessionState _state = SessionState.Idle;
 
+    /// <param name="signatureSource">
+    /// Where the release signature of a stick's image is fetched when neither the stick nor
+    /// this computer has it (dextoros.com); null never asks the network.
+    /// </param>
     public SessionHostService(
         ILogger<SessionHostService>? logger = null,
         string? runtimeRoot = null,
         string? runtimeManifestPath = null,
-        string? journalPath = null)
-        : this(logger, runtimeRoot, runtimeManifestPath, journalPath, startProcess: null)
+        string? journalPath = null,
+        ISystemImageSignatureSource? signatureSource = null)
+        : this(logger, runtimeRoot, runtimeManifestPath, journalPath, startProcess: null,
+            trust: new SessionTrust(SystemImageTrust.ForRelease(signatureSource), QemuRuntimePins.Default))
     {
     }
 
@@ -141,8 +152,12 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         ShutdownPolicy? policy = null,
         IHostVolumeFlusher? flusher = null,
         IRemovableDeviceResolver? resolver = null,
-        IDeviceRemover? remover = null)
+        IDeviceRemover? remover = null,
+        SessionTrust? trust = null)
     {
+        // Left out, the product's own trust applies: the release key and the pinned runtime.
+        // A test that starts its stand-in QEMU from a fixture stick names its own key and pins.
+        _trust = trust ?? new SessionTrust(SystemImageTrust.ForRelease(published: null), QemuRuntimePins.Default);
         _startProcess = startProcess ?? QemuProcessLauncher.Launch;
         // Only a real QEMU has a window to wait for; a substitute process has none.
         _revealWindow = startProcess is null ? QemuWindowManager.RevealWhenDrawingAsync : static (_, _, _, _) => Task.FromResult(true);
@@ -178,16 +193,6 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
 
     private GuestSignals? _signals;
 
-    /// <summary>
-    /// The POSIX locale for a wizard language - every one of the wizard's ten - handed to the
-    /// guest as fw_cfg opt/org.dextoros/locale; null for anything else, so the guest keeps its
-    /// own default. DexTor OS maps each of these to its own translation.
-    /// </summary>
-    /// <summary>
-    /// The boot stage a screendump shows, given the stage already reached: text mode is the
-    /// firmware and GRUB; QEMU's placeholder or a blank graphics mode after that is the kernel
-    /// taking the display; a picture is the splash. Null when it says nothing new.
-    /// </summary>
     private static async Task CloseSignalsAsync(Task<GuestSignals?> signals)
     {
         try
@@ -212,6 +217,11 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// The boot stage a screendump shows, given the stage already reached: text mode is the
+    /// firmware and GRUB; QEMU's placeholder or a blank graphics mode after that is the kernel
+    /// taking the display; a picture is the splash. Null when it says nothing new.
+    /// </summary>
     internal static SessionStartStage? BootStageOf(GuestScreen screen, SessionStartStage reached) => screen switch
     {
         GuestScreen.TextMode => SessionStartStage.GuestFirmware,
@@ -221,6 +231,11 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         _ => null
     };
 
+    /// <summary>
+    /// The POSIX locale for a wizard language - every one of the wizard's sixteen - handed to the
+    /// guest as fw_cfg opt/org.dextoros/locale; null for anything else, so the guest keeps its
+    /// own default. DexTor OS maps each of these to its own translation.
+    /// </summary>
     internal static string? ToGuestLocale(string? language) => language switch
     {
         "en" => "en_US.UTF-8",
@@ -233,6 +248,12 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         "pl" => "pl_PL.UTF-8",
         "tr" => "tr_TR.UTF-8",
         "zh-CN" => "zh_CN.UTF-8",
+        "id" => "id_ID.UTF-8",
+        "it" => "it_IT.UTF-8",
+        "vi" => "vi_VN.UTF-8",
+        "hi" => "hi_IN.UTF-8",
+        "ja" => "ja_JP.UTF-8",
+        "ko" => "ko_KR.UTF-8",
         _ => null
     };
 
@@ -247,6 +268,17 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         && !string.IsNullOrEmpty(ianaId)
             ? ianaId
             : null;
+
+    /// <summary>
+    /// Windows' Num Lock as fw_cfg opt/org.dextoros/numlock: "on" or "off"; null when it could
+    /// not be read, so the fw_cfg is left out and DexTor OS keeps its default (on).
+    /// </summary>
+    internal static string? ToGuestNumLock(bool? numLockOn) => numLockOn switch
+    {
+        true => "on",
+        false => "off",
+        null => null
+    };
 
     /// <summary>
     /// The id of the zone Windows is set to now. .NET keeps the local zone for the life of
@@ -366,6 +398,7 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
     {
         _qemuExitedDuringStart = false;
         EndedByGuestShutdown = false;
+        if (!_continuingAfterRestart) _restartPending = false;
         _guestNeverDrew = false;
         _loggedSessionId = null;
         await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -382,15 +415,22 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
             {
                 GuestLocale = ToGuestLocale(GuestLanguage),
                 GuestTimeZone = ToGuestTimeZone(CurrentWindowsTimeZoneId()),
+                GuestNumLock = ToGuestNumLock(HostKeyboard.NumLockOn()),
                 BuildChannel = DexTorBuildInfo.Channel,
                 DisplayWidth = Display?.Width,
                 DisplayHeight = Display?.Height,
                 DisplayScalePercent = Display?.ScalePercent
             };
             _lastUsbPath = usbPath;
-            var systemImage = VmPrelaunchGate.ResolveSystemImage(request);
+            var usbRoot = Path.GetFullPath(usbPath);
+            // The image is hashed here and started only when a statement the release key signed
+            // describes it. It stays open until QEMU has it, so it cannot be swapped in between.
+            using var trustedImage = await _trust.SystemImage.ResolveAsync(usbRoot, request, cancellationToken).ConfigureAwait(false);
+            var systemImage = trustedImage.Image;
             progress?.Report(new(SessionStartStage.CheckingRuntime));
-            var executable = VmPrelaunchGate.ValidateRuntime(_runtimeRoot, _runtimeManifestPath);
+            var executable = _trust.RuntimePins is { } pins
+                ? VmPrelaunchGate.ValidateRuntime(_runtimeRoot, _runtimeManifestPath, pins)
+                : VmPrelaunchGate.ValidateRuntime(_runtimeRoot, _runtimeManifestPath);
             _state = SessionState.StorageLocking;
             progress?.Report(new(SessionStartStage.LockingStorage));
 
@@ -437,6 +477,12 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
             // Runs after ownership, and independently of it: an abandoned mutex never
             // stands in for evidence that no writer is still holding the image.
             using (VmPrelaunchGate.AcquireDataImageLease(request.DataImagePath)) { }
+
+            // Held until this start is over: the storage image checked above - an ordinary
+            // file on the stick, not a link to a file of this computer - stays the file at
+            // that path until QEMU has opened it. QEMU opens it for writing; this only reads.
+            using var dataImagePin = UsbPathGuard.OpenPinned(
+                usbRoot, Path.GetRelativePath(usbRoot, request.DataImagePath), shareWrite: true);
 
             var profile = forcedProfile
                 ?? (_profiles is null
@@ -488,9 +534,38 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
             // What the hidden screen shows is how far the guest has got; the wizard shows it as
             // steps, so the wait before the window opens never looks like a hang.
             var bootStage = SessionStartStage.ConnectingControlChannel;
+            // Screendumps go to this session's own folder, readable by this user only; without
+            // it no dump is taken at all.
+            var dumpFolder = _realQemu ? ScreendumpFiles.CreateSessionFolder(DexTorStorage.Root, Guid.NewGuid()) : null;
+            if (_realQemu && dumpFolder is null) VmSessionLog.Note(request.SessionId, "no private folder for screendumps: the screen is not looked at");
+            Task<GuestScreen> DumpAsync(CancellationToken token) =>
+                displayChannel is { } channel && dumpFolder is { } folder
+                    ? GuestDisplay.ReadAsync(channel, folder, token)
+                    : Task.FromResult(GuestScreen.Unknown);
+            GuestSignals? CurrentSignals() => signalsTask.IsCompletedSuccessfully ? (_signals = signalsTask.Result) : null;
+            // Every look at the guest's screen goes through the gate: none once DexTor OS has
+            // said "frame", none after the window was shown (see ScreendumpGate).
+            var dumps = new ScreendumpGate(DumpAsync, CurrentSignals);
+            _ = signalsTask.ContinueWith(
+                connected =>
+                {
+                    if (connected.IsCompletedSuccessfully && connected.Result is { } guest)
+                    {
+                        guest.Received += dumps.OnSignal;
+                        // Each word in the session log, so a missing "desktop" shows there.
+                        var sessionId = request.SessionId;
+                        var connectedAt = DateTime.UtcNow;
+                        guest.Received += signal => VmSessionLog.Note(
+                            sessionId, $"guest said \"{signal.ToString().ToLowerInvariant()}\" {(DateTime.UtcNow - connectedAt).TotalSeconds:0} s after QEMU started");
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            _screendumps = dumps;
             async Task<GuestScreen> ReadGuestScreenAsync(CancellationToken token)
             {
-                var screen = displayChannel is { } channel ? await GuestDisplay.ReadAsync(channel, token).ConfigureAwait(false) : GuestScreen.Unknown;
+                var screen = await dumps.ReadAsync(token).ConfigureAwait(false);
                 if (BootStageOf(screen, bootStage) is { } next && next > bootStage)
                 {
                     bootStage = next;
@@ -503,28 +578,35 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
             var windowOptions = new VmWindowOptions(
                 Display,
                 BootCurtain,
-                () => signalsTask.IsCompletedSuccessfully ? (_signals = signalsTask.Result) : null,
+                CurrentSignals,
                 () => _showWindowNow,
-                () => progress?.Report(new(SessionStartStage.GuestSlow)));
+                () => progress?.Report(new(SessionStartStage.GuestSlow)),
+                dumps.Revealed);
             var reveal = _revealWindow(process, ReadGuestScreenAsync, cancellationToken, windowOptions);
-            // A restart from inside DexTor OS resets it in this same QEMU (no -no-reboot): the
-            // window is covered again until the guest draws. Screens read for that say nothing
-            // to the start's progress, which is over by then.
+            // A reset in place (QMP RESET; under -no-reboot only one the host asked for) covers
+            // the window again until the guest draws. Screens read for that say nothing to the
+            // start's progress, which is over by then. A restart from inside DexTor OS ends
+            // QEMU instead, and it is started again (RestartAfterGuestResetAsync).
             _signalsTask = signalsTask;
-            lock (_recentRestarts)
+            // A start that carries on after a restart from inside keeps the count: a guest that
+            // keeps restarting is a crash, however many QEMUs it took.
+            if (!_continuingAfterRestart)
             {
-                _recentRestarts.Clear();
-                GuestRestarts = 0;
+                lock (_recentRestarts)
+                {
+                    _recentRestarts.Clear();
+                    GuestRestarts = 0;
+                }
             }
 
             _coverRestart = _realQemu
-                ? () => QemuWindowManager.CoverGuestRestart(
-                    process,
-                    token => displayChannel is { } channel ? GuestDisplay.ReadAsync(channel, token) : Task.FromResult(GuestScreen.Unknown),
-                    windowOptions)
+                ? () => QemuWindowManager.CoverGuestRestart(process, dumps.ReadAsync, windowOptions)
                 : null;
             process.Exited += (_, _) => OnProcessExited(generation);
             process.Exited += (_, _) => _ = CloseSignalsAsync(signalsTask);
+            // QEMU has gone, so nothing writes a dump any more: what a stuck delete left of this
+            // session, and in %TEMP%, is removed now; a crash or a kill is swept at the next start.
+            if (_realQemu) process.Exited += (_, _) => _ = Task.Run(() => ScreendumpFiles.SweepSession(dumpFolder, Path.GetTempPath()));
             _standardError = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
             progress?.Report(new(SessionStartStage.ConnectingControlChannel));
@@ -538,6 +620,12 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
             generation.Qmp = qmp;
 
             await qmp.HandshakeAsync(TimeSpan.FromSeconds(20), cancellationToken).ConfigureAwait(false);
+            // QEMU answers on QMP only after it has opened its drives, and it shares neither
+            // image for deletion or replacement while it runs. The launcher's own holds end
+            // here, so nothing of it keeps the stick busy when the session is stopped or
+            // ejected while the guest is still coming up.
+            trustedImage.Dispose();
+            dataImagePin.Dispose();
             displayChannel = qmp;
             if (process.HasExited)
             {
@@ -619,6 +707,7 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        await EndPendingRestartAsync().ConfigureAwait(false);
 
         var generation = _generation;
         if (generation?.Finalizer is null)
@@ -671,6 +760,7 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        await EndPendingRestartAsync().ConfigureAwait(false);
 
         // A live session finalizes and ejects as one sequence, holding ownership across
         // both. This is the standalone case: nothing is running, so ownership has to be
@@ -684,8 +774,8 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var request = BuildStartRequest(usbPath);
-            var identity = DexTorSessionIdentity.ForDataImage(request.DataImagePath);
+            var dataImagePath = ResolveDataImagePath(usbPath);
+            var identity = DexTorSessionIdentity.ForDataImage(dataImagePath);
             var claim = DexTorSessionLock.TryAcquire(identity);
             if (claim.Lock is null)
             {
@@ -698,7 +788,7 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
             using var sessionLock = claim.Lock;
             progress?.Report(SessionFinalizationStage.RequestingRemoval);
 
-            var resolution = _resolver.Resolve(request.DataImagePath);
+            var resolution = _resolver.Resolve(dataImagePath);
             if (!resolution.Resolved || resolution.Target is null)
             {
                 return new SessionFinalizationReport(
@@ -782,6 +872,7 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
     public async Task EmergencyStopAsync(CancellationToken cancellationToken = default)
     {
         const string reason = "The DexTor USB drive was removed while the virtual machine was running.";
+        await EndPendingRestartAsync().ConfigureAwait(false);
         _lastQmpError = reason;
 
         var generation = _generation;
@@ -807,6 +898,7 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        await EndPendingRestartAsync().ConfigureAwait(false);
         var generation = _generation;
         if (generation is not null)
         {
@@ -861,6 +953,16 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
             return;
         }
 
+        if (generation.GuestAskedRestart)
+        {
+            // Before the check below: a stop that began meanwhile is joined there and the
+            // restart dropped, but the curtain and the restarting flag are still put away.
+            var restart = RestartAfterGuestResetAsync(generation, diagnostics);
+            _restartTask = restart;
+            await restart.ConfigureAwait(false);
+            return;
+        }
+
         if (generation.Finalizer.Started)
         {
             // A stop is already running; it will report the outcome.
@@ -901,6 +1003,7 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
 
     private Task<GuestSignals?>? _signalsTask;
     private Action? _coverRestart;
+    private ScreendumpGate? _screendumps;
     private readonly List<DateTime> _recentRestarts = [];
 
     /// <summary>
@@ -915,18 +1018,14 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
     public int GuestRestarts { get; private set; }
 
     /// <summary>
-    /// DexTor OS restarted from inside. QEMU runs without <c>-no-reboot</c>, so this is a reset
-    /// in place: the same process, the same job, the same ownership and the same data.img -
-    /// nothing is released or started again, and no second writer can appear. The session
-    /// goes on; only the window is covered until the guest draws again.
+    /// QEMU reset the guest in place (QMP RESET): the same process, job, ownership and
+    /// data.img; only the window is covered until the guest draws again. Under -no-reboot a
+    /// restart from inside DexTor OS no longer comes this way (it ends QEMU, see
+    /// <see cref="RestartAfterGuestResetAsync"/>); this stays for a reset the host asked for.
     /// </summary>
     /// <remarks>
-    /// With <c>-no-reboot</c> (up to 0.1.39) the same restart ended QEMU with SHUTDOWN reason
-    /// guest-reset, which is no evidence of an orderly stop, and the launcher said DexTor OS
-    /// had stopped unexpectedly. A guest that keeps resetting - a triple fault in the
-    /// firmware, a kernel that dies at once - used to end QEMU too; it is now stopped once it
-    /// has reset <see cref="RestartLoopLimit"/> times within <see cref="RestartLoopWindow"/>,
-    /// and reported as a crash.
+    /// A guest that resets <see cref="RestartLoopLimit"/> times within
+    /// <see cref="RestartLoopWindow"/> is stopped and reported as a crash.
     /// </remarks>
     private void OnGuestRestarted(SessionGeneration generation, QmpEvent qmpEvent)
     {
@@ -946,6 +1045,9 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         }
 
         VmSessionLog.Note(generation.SessionId, $"guest restarted ({reason ?? "no reason given"}): reset in place, same QEMU and storage claim");
+        // The gate learns of the restart first, while a "frame" of the boot that ended still
+        // counts: a guest that has spoken once is never looked at again.
+        _screendumps?.Restarted();
         // What the guest said belongs to the boot that ended; it says "frame" and "desktop" again.
         if (_signalsTask is { IsCompletedSuccessfully: true, Result: { } signals }) signals.Restart();
 
@@ -973,6 +1075,128 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         }
     }
 
+    private volatile bool _restartPending;
+    private bool _continuingAfterRestart;
+    private CancellationTokenSource _restartCancel = new();
+    private Task? _restartTask;
+
+    /// <summary>
+    /// DexTor OS asked to restart and the launcher is starting it again: the session goes on,
+    /// though for these seconds no QEMU runs and <see cref="State"/> passes through the end
+    /// of one start and the beginning of the next. The wizard reads this as still running.
+    /// </summary>
+    public bool IsRestartingGuest => _restartPending;
+
+    /// <summary>
+    /// DexTor OS restarted from inside and QEMU, under <c>-no-reboot</c>, has ended. The
+    /// session is finalized as any other (flush, ownership released), then started again on
+    /// the same stick with the same settings - a new QEMU, a new session id, the storage
+    /// claimed afresh - behind the curtain, without telling the operator it stopped.
+    /// </summary>
+    /// <remarks>
+    /// Not when the writer could not be confirmed gone (the device stays contained), when the
+    /// operator asked to stop meanwhile, or when the guest has restarted
+    /// <see cref="RestartLoopLimit"/> times within <see cref="RestartLoopWindow"/>: that is a
+    /// crash (a triple fault reads as guest-reset too) and is reported as one.
+    /// </remarks>
+    private async Task RestartAfterGuestResetAsync(SessionGeneration generation, string? diagnostics)
+    {
+        var cancel = _restartCancel.Token;
+        try
+        {
+            if (generation.EndRequested || cancel.IsCancellationRequested)
+            {
+                // The operator's stop came first: it is finished here, and nothing starts again.
+                var stopped = await generation.Finalizer!.RunAsync(requestEject: false).ConfigureAwait(false);
+                await SettleAsync(generation, stopped).ConfigureAwait(false);
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            int recent;
+            lock (_recentRestarts)
+            {
+                GuestRestarts++;
+                _recentRestarts.RemoveAll(at => now - at > RestartLoopWindow);
+                _recentRestarts.Add(now);
+                recent = _recentRestarts.Count;
+            }
+
+            var ranFor = now - _runningSinceUtc;
+            VmSessionLog.Note(generation.SessionId, $"guest restarted after {ranFor.TotalSeconds:0} s: QEMU ended, the launcher starts it again"
+                + (string.IsNullOrWhiteSpace(diagnostics) ? string.Empty : $"; QEMU: {diagnostics}"));
+            var report = await generation.Finalizer!.RunAsync(requestEject: false).ConfigureAwait(false);
+            await SettleAsync(generation, report).ConfigureAwait(false);
+            if (_state != SessionState.SafeToEject || generation.EndRequested || cancel.IsCancellationRequested) return;
+
+            if (recent >= RestartLoopLimit)
+            {
+                if (ranFor < EarlyGuestDeath && _startedProfile is { } profile && _startedExecutable is { } executable)
+                {
+                    _profiles?.Refuse(executable, profile);
+                }
+
+                _lastQmpError = $"DexTor OS restarted {recent} times within a minute, so it was stopped.";
+                VmSessionLog.Note(generation.SessionId, _lastQmpError);
+                return;
+            }
+
+            if (_lastUsbPath is not { } usbPath) return;
+            _continuingAfterRestart = true;
+            await StartAsync(usbPath, progress: null, cancel).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException
+            or VmPrelaunchException or OperationCanceledException or TimeoutException)
+        {
+            if (!cancel.IsCancellationRequested)
+            {
+                _lastQmpError = $"DexTor OS restarted but could not be started again: {exception.Message}";
+                VmSessionLog.Note(generation.SessionId, _lastQmpError);
+            }
+        }
+        finally
+        {
+            _continuingAfterRestart = false;
+            _restartPending = false;
+            if (_state != SessionState.Running)
+            {
+                try { BootCurtain?.Uncover(); }
+                catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A stop, an eject or the stick's removal ends a restart in progress - asked, or about to be
+    /// asked by a SHUTDOWN guest-reset still on its way: nothing is started again.
+    /// </summary>
+    private void CancelPendingRestart()
+    {
+        if (_generation is { } current) current.EndRequested = true;
+        _restartPending = false;
+        _restartCancel.Cancel();
+    }
+
+    /// <summary>
+    /// Ends a restart in progress and waits until it has unwound - a new QEMU it had begun to
+    /// start is gone again - so what is reported next is about a settled session.
+    /// </summary>
+    private async Task EndPendingRestartAsync()
+    {
+        CancelPendingRestart();
+        if (_restartTask is { IsCompleted: false } restart)
+        {
+            try
+            {
+                await restart.ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException or OperationCanceledException)
+            {
+                // The restart records its own outcome.
+            }
+        }
+    }
+
     private async Task StopAfterRestartLoopAsync()
     {
         try
@@ -995,6 +1219,34 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         }
 
         generation.Observe(qmpEvent);
+
+        if (QmpShutdownEvidence.IsGuestRestart(qmpEvent))
+        {
+            // -no-reboot: QEMU ends right after this, and the launcher starts it again once it
+            // has (RestartAfterGuestResetAsync). From now on the session is restarting, not
+            // ending, and the curtain covers the screen until the new boot draws.
+            if (generation.EndRequested || generation.Finalizer is not { Started: false })
+            {
+                // A stop is under way, or the start never finished: the session ends as it is.
+                VmSessionLog.Note(generation.SessionId, "guest asked to restart while the session was ending: not started again");
+                return;
+            }
+
+            _restartCancel = new CancellationTokenSource();
+            generation.GuestAskedRestart = true;
+            _restartPending = true;
+            VmSessionLog.Note(generation.SessionId, "guest asked to restart (SHUTDOWN guest-reset): QEMU ends and is started again");
+            try
+            {
+                if (BootCurtain is { } curtain && Display is { } display) curtain.Cover(display);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Covering the screen is cosmetic; the restart goes on.
+            }
+
+            return;
+        }
 
         if (string.Equals(qmpEvent.Event, QmpShutdownEvidence.ResetEvent, StringComparison.Ordinal))
         {
@@ -1140,48 +1392,70 @@ public sealed class SessionHostService : ISessionHostService, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// What <c>device.json</c> on the stick says about it. Everything here is a claim made by
+    /// an unprotected file: the paths are resolved through <see cref="UsbPathGuard"/> before
+    /// anything is opened, and the hash only chooses which copy of the image is checked -
+    /// whether that image may be started is <see cref="SystemImageTrust"/>'s decision.
+    /// </summary>
     internal static SessionStartRequest BuildStartRequest(string usbPath)
     {
         var root = Path.GetFullPath(usbPath);
-        var metadataPath = Path.Combine(root, "DEXTOR", "metadata", "device.json");
-        if (!File.Exists(metadataPath)) throw new InvalidOperationException("DexTor USB metadata is missing.");
-        using var document = JsonDocument.Parse(File.ReadAllText(metadataPath));
+        using var document = ReadDeviceMetadata(root);
         var metadata = document.RootElement;
-        if (!string.Equals(metadata.GetProperty("state").GetString(), "ready", StringComparison.Ordinal))
-            throw new InvalidOperationException("DexTor USB has not passed final verification.");
-
         var expectedHash = metadata.GetProperty("systemImageSha256").GetString() ?? string.Empty;
-        var usbSystem = ResolveUsbPath(root, metadata.GetProperty("systemImagePath").GetString());
-        var dataImage = ResolveUsbPath(root, metadata.GetProperty("dataImagePath").GetString());
-        var preferred = FindMatchingCachedImage(expectedHash) ?? usbSystem;
+        var usbSystem = UsbPathGuard.ResolveFile(root, metadata.GetProperty("systemImagePath").GetString());
+        var dataImage = UsbPathGuard.ResolveFile(root, metadata.GetProperty("dataImagePath").GetString());
         var requestId = metadata.TryGetProperty("requestId", out var requestIdElement)
             && requestIdElement.ValueKind == JsonValueKind.String
                 ? requestIdElement.GetString()
                 : null;
         var (memoryMiB, processors) = VmResources.ForThisComputer();
-        return new SessionStartRequest(Guid.NewGuid(), preferred, usbSystem, dataImage, expectedHash, memoryMiB, processors, requestId);
+        // The copy in this computer's cache, when it is the same image, is chosen where the
+        // image is verified; the request names the stick's own.
+        return new SessionStartRequest(Guid.NewGuid(), usbSystem, usbSystem, dataImage, expectedHash, memoryMiB, processors, requestId);
     }
 
-    private static string ResolveUsbPath(string root, string? relativePath)
+    /// <summary>The stick's storage image, for an eject: an ordinary file on the stick or nothing.</summary>
+    private static string ResolveDataImagePath(string usbPath)
     {
-        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath)) throw new InvalidOperationException("DexTor USB metadata contains an invalid payload path.");
-        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        var resolved = Path.GetFullPath(Path.Combine(root, relativePath));
-        if (!resolved.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("DexTor USB metadata points outside the USB drive.");
-        return resolved;
+        var root = Path.GetFullPath(usbPath);
+        using var document = ReadDeviceMetadata(root);
+        return UsbPathGuard.ResolveFile(root, document.RootElement.GetProperty("dataImagePath").GetString());
     }
 
-    private static string? FindMatchingCachedImage(string expectedHash)
+    private static JsonDocument ReadDeviceMetadata(string root)
     {
-        var root = DexTorStorage.LiveImage;
-        if (!Directory.Exists(root)) return null;
-        foreach (var path in Directory.EnumerateFiles(root, "*.iso"))
+        const string relativePath = @"DEXTOR\metadata\device.json";
+        if (!File.Exists(Path.Combine(root, relativePath))) throw new InvalidOperationException("DexTor USB metadata is missing.");
+        JsonDocument document;
+        using (var stream = UsbPathGuard.Open(root, relativePath, FileAccess.Read, FileShare.Read))
         {
-            using var stream = File.OpenRead(path);
-            if (string.Equals(Convert.ToHexString(SHA256.HashData(stream)), expectedHash, StringComparison.OrdinalIgnoreCase)) return path;
+            if (stream.Length > MaxDeviceMetadataBytes) throw new InvalidOperationException("DexTor USB metadata is invalid.");
+            document = JsonDocument.Parse(stream);
         }
-        return null;
+
+        try
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("state", out var state)
+                || state.ValueKind != JsonValueKind.String
+                || !string.Equals(state.GetString(), "ready", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("DexTor USB has not passed final verification.");
+            }
+
+            return document;
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
     }
+
+    /// <summary>device.json is a few hundred bytes; anything far larger is not one.</summary>
+    private const long MaxDeviceMetadataBytes = 1024 * 1024;
 
     internal static bool IsUnexpectedStopEvent(string eventName) =>
         string.Equals(eventName, QmpShutdownEvidence.StopEvent, StringComparison.Ordinal)

@@ -138,6 +138,13 @@ foreach ($file in $qemuManifest.files) {
         throw "QEMU payload file does not match its SHA-256: $($file.path)"
     }
 }
+# That compared the payload with its own list. The launcher trusts the list compiled into it
+# (runtime\qemu-runtime-pins.json) and nothing else in the folder: a payload that disagrees
+# with it would be refused at every start, and a Store launcher cannot download another.
+. (Join-Path $PSScriptRoot 'lib\QemuRuntimePins.ps1')
+$qemuPinsPath = Join-Path $repoRoot 'runtime\qemu-runtime-pins.json'
+Assert-QemuPinsMatchManifest -PinsPath $qemuPinsPath -ManifestPath (Join-Path $repoRoot 'runtime\qemu-manifest.json')
+Assert-QemuPayloadMatchesPins -PayloadPath $QemuRuntimePath -PinsPath $qemuPinsPath
 
 # --- Layout -------------------------------------------------------------------------------
 if (Test-Path -LiteralPath $outRoot) {
@@ -163,6 +170,8 @@ Invoke-Checked 'dotnet' @(
 $qemuDestination = Join-Path $layout 'runtime\qemu'
 New-Item -ItemType Directory -Path $qemuDestination -Force | Out-Null
 Copy-Item -Path (Join-Path $QemuRuntimePath '*') -Destination $qemuDestination -Recurse -Force
+# What goes into the package, not only what it was copied from.
+Assert-QemuPayloadMatchesPins -PayloadPath $qemuDestination -PinsPath $qemuPinsPath
 Copy-Item -LiteralPath (Join-Path $repoRoot 'packaging\THIRD-PARTY-NOTICES.md') -Destination $layout
 # The terms the Store build is used under; Partner Center's "additional license terms" link here too.
 # EULA.md is at the root of the published source; the development tree keeps it one level down,

@@ -20,7 +20,7 @@ public static class QemuLaunchPlanBuilder
     /// <summary>The SMBIOS type 11 OEM string by which DexTor OS knows it runs under the launcher.</summary>
     public const string LauncherOemString = "DEXTOR_LAUNCHER";
 
-    /// <summary>The VM window's title: just "DexTor OS", as the owner decided - no "Virtual Machine", no QEMU hints.</summary>
+    /// <summary>The VM window's title: just "DexTor OS" - no "Virtual Machine", no QEMU hints.</summary>
     public const string VmWindowTitle = "DexTor OS";
 
     public const string NetworkId = "dextor-net";
@@ -31,6 +31,9 @@ public static class QemuLaunchPlanBuilder
 
     /// <summary>The Windows time zone as an IANA name, "Europe/Berlin". The VM clock stays in UTC.</summary>
     public const string GuestTimeZoneFwCfgName = "opt/org.dextoros/timezone";
+
+    /// <summary>Windows' Num Lock at the start, "on" or "off". Without it DexTor OS turns Num Lock on.</summary>
+    public const string GuestNumLockFwCfgName = "opt/org.dextoros/numlock";
 
     /// <summary>The guest's screen, "2560x1377", and the Windows scale, "150" - for GRUB, the splash and the desktop.</summary>
     public const string DisplayFwCfgName = "opt/org.dextoros/display";
@@ -115,10 +118,13 @@ public static class QemuLaunchPlanBuilder
             "-smbios", $"type=11,value={LauncherOemString}",
             "-display", "sdl,gl=off,grab-mod=rctrl",
             "-qmp", "stdio",
-            // No -no-reboot: with it, a restart from inside DexTor OS ended QEMU (SHUTDOWN,
-            // reason guest-reset) and the launcher reported a crash. The guest now resets in
-            // this same process, on the same storage claim, and the launcher covers the window
-            // with its splash until the guest draws again (SessionHostService, on RESET).
+            // -no-reboot: a restart from inside DexTor OS ends this QEMU (SHUTDOWN, reason
+            // guest-reset) and the launcher starts a new one on the same stick
+            // (SessionHostService.RestartAfterGuestResetAsync). A reset in place does not work
+            // under WHPX: measured 2026-12-03 with QEMU 11.1 and DexTor OS 1.1.61, the reset
+            // guest faulted at once ("WHPX: Unexpected VP exit code 4") and QEMU paused the
+            // VM, or it never drew again - with 1 or 4 vCPUs and with kernel-irqchip=off.
+            "-no-reboot",
             .. (profile.CpuModel is { } cpu ? new[] { "-cpu", cpu } : []),
             // The guest's signals to the launcher. QEMU waits for the launcher to connect to
             // the pipe before it starts the guest; the launcher only reads from it.
@@ -157,6 +163,14 @@ public static class QemuLaunchPlanBuilder
         {
             yield return "-fw_cfg";
             yield return $"name={GuestTimeZoneFwCfgName},string={request.GuestTimeZone}";
+        }
+
+        // Exactly "on" or "off", as DexTor OS reads it; anything else is left out and the
+        // guest keeps its default (on).
+        if (request.GuestNumLock is "on" or "off")
+        {
+            yield return "-fw_cfg";
+            yield return $"name={GuestNumLockFwCfgName},string={request.GuestNumLock}";
         }
     }
 

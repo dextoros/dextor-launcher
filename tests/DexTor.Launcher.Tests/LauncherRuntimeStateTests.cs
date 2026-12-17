@@ -131,6 +131,29 @@ public sealed class LauncherRuntimeStateTests
     }
 
     [Fact]
+    public void ThePickedLanguageWinsOverTheWindowsLanguage()
+    {
+        var windows = System.Globalization.CultureInfo.CurrentUICulture;
+        System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("fr-FR");
+        try
+        {
+            WithStatePath(_ =>
+            {
+                LauncherRuntimeState.ResolveStartLanguage().Should().Be("fr", "nothing was picked, Windows is French");
+
+                LauncherRuntimeState.SaveLanguage("de");
+                LauncherRuntimeState.ResolveStartLanguage().Should().Be("de", "the pick outlives the Windows language");
+                DexTor.SessionHost.SessionHostService.ToGuestLocale(LauncherRuntimeState.ResolveStartLanguage())
+                    .Should().Be("de_DE.UTF-8", "the guest gets the picked language");
+            });
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = windows;
+        }
+    }
+
+    [Fact]
     public void AnUnknownLanguageIsNotStored()
     {
         WithStatePath(path =>

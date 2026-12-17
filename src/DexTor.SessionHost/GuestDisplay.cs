@@ -140,19 +140,41 @@ public static class GuestDisplay
         return (width, height, maximum is > 0 and <= 65535 ? maximum : 255);
     }
 
+    /// <summary>How long a screendump's reply is waited for before the look counts as failed.</summary>
+    internal static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(3);
+
     /// <summary>
-    /// Asks QEMU for a screendump and says what it shows; <see cref="GuestScreen.Unknown"/>
-    /// when the dump could not be taken, so a window is never shown on a guess.
+    /// How long a dump whose reply came late is kept waiting for that reply before it is
+    /// deleted anyway; the sweep at the end of the session takes what is still there.
     /// </summary>
-    public static async Task<GuestScreen> ReadAsync(QmpSession qmp, CancellationToken cancellationToken)
+    internal static readonly TimeSpan LateReplyLimit = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Asks QEMU for a screendump into <paramref name="folder"/> and says what it shows;
+    /// <see cref="GuestScreen.Unknown"/> when the dump could not be taken, so a window is never
+    /// shown on a guess. The file is gone again when this returns, or - when QEMU did not
+    /// answer in time - once QEMU has answered (see <see cref="ScreendumpFiles"/>).
+    /// </summary>
+    /// <param name="folder">The session's private dump folder (<see cref="ScreendumpFiles.CreateSessionFolder"/>).</param>
+    /// <param name="cleanup">Tests only: receives the deletion that goes on after this returns.</param>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    internal static async Task<GuestScreen> ReadAsync(
+        QmpSession qmp,
+        string folder,
+        CancellationToken cancellationToken,
+        TimeSpan? replyTimeout = null,
+        Action<Task>? cleanup = null)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"dextor-display-{Guid.NewGuid():N}.ppm");
+        ArgumentNullException.ThrowIfNull(qmp);
+        var path = Path.Combine(folder, ScreendumpFiles.NewFileName());
+        // The reply is kept even when the wait for it ends: QEMU writes the file before it
+        // answers, so only its answer says the file will not appear after it was deleted.
+        var reply = qmp.SendAsync("screendump", new { filename = path }, CancellationToken.None);
         try
         {
-            var response = await qmp.ExecuteAsync("screendump", new { filename = path }, TimeSpan.FromSeconds(3), cancellationToken)
-                .ConfigureAwait(false);
+            var response = await reply.WaitAsync(replyTimeout ?? ReplyTimeout, cancellationToken).ConfigureAwait(false);
             if (!response.Succeeded || !File.Exists(path)) return GuestScreen.Unknown;
-            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 20, FileOptions.SequentialScan);
             return Classify(stream);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or TimeoutException)
@@ -161,7 +183,25 @@ public static class GuestDisplay
         }
         finally
         {
-            try { File.Delete(path); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+            var deletion = reply.IsCompleted
+                ? ScreendumpFiles.DeleteWithRetryAsync(path)
+                : DeleteWhenAnsweredAsync(reply, path);
+            cleanup?.Invoke(deletion);
         }
+    }
+
+    /// <summary>Waits for QEMU's late reply - bounded - then deletes what it wrote.</summary>
+    private static async Task DeleteWhenAnsweredAsync(Task<QmpResponse> reply, string path)
+    {
+        try
+        {
+            await reply.WaitAsync(LateReplyLimit).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // No answer at all: deleted now, and swept again when the session ends.
+        }
+
+        await ScreendumpFiles.DeleteWithRetryAsync(path).ConfigureAwait(false);
     }
 }

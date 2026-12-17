@@ -11,6 +11,12 @@ public sealed record UsbPayloadVerificationResult(
 
 public static class UsbPayloadVerifier
 {
+    /// <summary>A field without a value is left out, so a stick without a version reads as before.</summary>
+    private static readonly JsonSerializerOptions MetadataJson = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+
     public static UsbPayloadVerificationResult Verify(
         string dataRoot,
         string expectedSystemImageSha256,
@@ -68,25 +74,40 @@ public static class UsbPayloadVerifier
     public static void MarkReady(
         string dataRoot,
         Guid requestId,
-        UsbPayloadVerificationResult verification)
+        UsbPayloadVerificationResult verification,
+        string? systemImageVersion = null,
+        string? systemImageFileName = null,
+        string? restoredFromBackupId = null,
+        string? restoredStorageSha256 = null)
     {
         var metadataDirectory = Path.Combine(Path.GetFullPath(dataRoot), "DEXTOR", "metadata");
         Directory.CreateDirectory(metadataDirectory);
         var metadataPath = Path.Combine(metadataDirectory, "device.json");
         var partialPath = metadataPath + ".partial";
+        // The version and file name are what the launcher read from the published file name;
+        // only a well-formed pair is recorded, and a stick without them is as valid as before.
+        var version = DexTor.Contracts.ImageVersion.TryParse(systemImageVersion)?.ToString();
+        var fileName = DexTor.Contracts.ImageFileName.IsAcceptable(systemImageFileName) ? systemImageFileName : null;
         var json = JsonSerializer.Serialize(new
         {
             state = "ready",
             format = 3,
             requestId,
             systemImageSha256 = verification.SystemImageSha256,
+            systemImageVersion = version,
+            systemImageFileName = fileName,
             systemImagePath = @"DEXTOR\system\slot-a\system.img",
             dataImagePath = @"DEXTOR\storage\data.img",
             dataImageSizeBytes = verification.DataImageSizeBytes,
             storageState = "storage_not_initialized",
             dataImageValidDataExtended = true,
+            // Which copy on the PC the storage was put back from, once that was verified: a
+            // launcher that still holds that copy can see here that it is no longer needed.
+            storageRestoredFrom = restoredFromBackupId is null || restoredStorageSha256 is null
+                ? null
+                : new { backupId = restoredFromBackupId, sha256 = restoredStorageSha256.ToLowerInvariant() },
             verifiedUtc = DateTimeOffset.UtcNow
-        });
+        }, MetadataJson);
         File.WriteAllText(partialPath, json);
         using (var metadata = new FileStream(partialPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {

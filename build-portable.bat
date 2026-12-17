@@ -45,14 +45,31 @@ if exist "%OUTPUT_EXE%" del /q "%OUTPUT_EXE%"
 if exist "%OUTPUT_EXE%" goto CLEAN_FAILED
 if not exist "%REPO_ROOT%out" mkdir "%REPO_ROOT%out"
 
+rem The portable launcher ships no QEMU: it downloads the installer runtime\qemu-manifest.json
+rem names and starts it only when its files match runtime\qemu-runtime-pins.json, which is
+rem compiled in. Pins of another QEMU than the manifest's would make every start fail.
+rem Windows PowerShell must not inherit PowerShell 7's module path (see the signing step).
+set "PSModulePath="
+powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_ROOT%scripts\update-qemu-runtime-pins.ps1" -CheckManifestOnly
+if errorlevel 1 goto PINS_MISMATCH
+
 echo [1/3] Publishing the single-file launcher...
-rem The USB provisioner is compiled into the launcher; runtime metadata is embedded and
-rem unpacked by .NET into its own temporary cache when the file starts.
+rem The USB provisioner is compiled into the launcher, and the launcher runs straight from
+rem this one file: .NET loads its assemblies from the file into memory and unpacks nothing.
+rem Do NOT add IncludeAllContentForSelfExtract or IncludeNativeLibrariesForSelfExtract here.
+rem They make .NET unpack the program's code into %%TEMP%%\.net at every start and load it
+rem from there without checking it - and the copy that writes the USB drive runs as
+rem administrator, so it would run whatever any program of the user had put in that folder.
+rem (PortableBuildConventionTests fails the test run if either comes back.)
 dotnet publish "%LAUNCHER_PROJECT%" -c %CONFIGURATION% -r %RUNTIME_ID% --self-contained true -o "%PUBLISH_DIR%" ^
-  -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true ^
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true ^
   -p:DebugType=None -p:DebugSymbols=false -p:Version=%VERSION% -p:VersionPrefix=%VERSION% -p:FileVersion=%VERSION%.0
 if errorlevel 1 goto BUILD_FAILED
 if not exist "%PUBLISH_DIR%\DexTor.Launcher.exe" goto OUTPUT_INVALID
+rem Only the one file is shipped. A library left beside it would be missing on the other
+rem PC, so a build that produces one is stopped here instead of shipping half a program.
+dir /b /s "%PUBLISH_DIR%\*.dll" >nul 2>nul
+if not errorlevel 1 goto LOOSE_LIBRARIES
 copy /y "%PUBLISH_DIR%\DexTor.Launcher.exe" "%OUTPUT_EXE%" >nul
 if errorlevel 1 goto OUTPUT_INVALID
 
@@ -75,12 +92,25 @@ if not defined SIGNTOOL (
   for /f "usebackq delims=" %%s in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_ROOT%scripts\get-signtool.ps1"`) do set "SIGNTOOL=%%s"
 )
 if not defined SIGNTOOL goto NO_SIGNTOOL
-if not "%DEXTOR_SIGN_THUMBPRINT%"=="" (
-  "%SIGNTOOL%" sign /fd sha256 /tr "%DEXTOR_SIGN_TIMESTAMP%" /td sha256 /sha1 "%DEXTOR_SIGN_THUMBPRINT%" /d "DexTor OS" "%OUTPUT_EXE%"
-) else (
-  "%SIGNTOOL%" sign /fd sha256 /tr "%DEXTOR_SIGN_TIMESTAMP%" /td sha256 /f "%DEXTOR_SIGN_PFX%" /p "%DEXTOR_SIGN_PASSWORD%" /d "DexTor OS" "%OUTPUT_EXE%"
+rem signtool is always given a thumbprint. It can take a .pfx password only on its command
+rem line ("/p"), where every other program of this user can read it while signing runs and
+rem where build logs keep it. So a .pfx is put into this user's certificate store for the
+rem moment of signing - the password is read from DEXTOR_SIGN_PASSWORD by the script itself
+rem and is never passed as an argument - and removed again afterwards.
+set "SIGN_THUMBPRINT=%DEXTOR_SIGN_THUMBPRINT%"
+set "SIGN_IMPORTED="
+if not "%SIGN_THUMBPRINT%"=="" goto SIGN_FILE
+for /f "usebackq tokens=1,2 delims=;" %%t in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_ROOT%scripts\import-signing-pfx.ps1"`) do (
+  set "SIGN_THUMBPRINT=%%t"
+  set "SIGN_IMPORTED=%%u"
 )
-if errorlevel 1 goto SIGN_FAILED
+if "%SIGN_THUMBPRINT%"=="" goto PFX_FAILED
+
+:SIGN_FILE
+"%SIGNTOOL%" sign /fd sha256 /tr "%DEXTOR_SIGN_TIMESTAMP%" /td sha256 /sha1 "%SIGN_THUMBPRINT%" /d "DexTor OS" "%OUTPUT_EXE%"
+set "SIGN_EXIT=%errorlevel%"
+if "%SIGN_IMPORTED%"=="imported" powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_ROOT%scripts\import-signing-pfx.ps1" -Remove "%SIGN_THUMBPRINT%"
+if not "%SIGN_EXIT%"=="0" goto SIGN_FAILED
 rem A trusted certificate must pass the full chain check. The self-signed test one is
 rem trusted only on test PCs, so for it the signer's thumbprint is what is checked.
 powershell -NoProfile -Command "$s=Get-AuthenticodeSignature -LiteralPath '%OUTPUT_EXE%'; $t='%DEXTOR_SIGN_THUMBPRINT%'; if($s.Status -eq 'Valid'){exit 0}; if($t -and $s.SignerCertificate -and $s.SignerCertificate.Thumbprint -eq $t -and $s.Status -in 'UnknownError','NotTrusted'){Write-Host '  Signed with the test certificate (trusted only on test PCs).'; exit 0}; Write-Host ('  Signature check failed: ' + $s.Status); exit 1"
@@ -130,8 +160,25 @@ exit /b 1
 echo ERROR: Portable publish failed.
 exit /b 1
 
+:PINS_MISMATCH
+echo ERROR: runtime\qemu-runtime-pins.json does not describe the QEMU in runtime\qemu-manifest.json.
+echo Regenerate the pins as the message above says, then build again.
+exit /b 1
+
 :OUTPUT_INVALID
 echo ERROR: Publish finished without the launcher executable.
+exit /b 1
+
+:LOOSE_LIBRARIES
+echo ERROR: Publish left libraries outside the single file; the portable launcher would be incomplete:
+dir /b /s "%PUBLISH_DIR%\*.dll"
+echo Do not work around this with IncludeNativeLibrariesForSelfExtract: see the comment at the publish step.
+exit /b 1
+
+:PFX_FAILED
+echo ERROR: The certificate in DEXTOR_SIGN_PFX could not be opened. Check the path and DEXTOR_SIGN_PASSWORD.
+echo The unsigned file is at:
+echo   %OUTPUT_EXE%
 exit /b 1
 
 :NO_SIGNTOOL

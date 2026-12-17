@@ -34,6 +34,13 @@ internal static unsafe partial class UnbufferedFile
     internal static void Copy(string source, string destination, Action<long>? progress, CancellationToken cancellationToken)
     {
         using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
+        Copy(input, destination, progress, cancellationToken);
+    }
+
+    /// <summary>Copies an already open <paramref name="input"/> from its start, so the source is not opened by path again.</summary>
+    internal static void Copy(Stream input, string destination, Action<long>? progress, CancellationToken cancellationToken)
+    {
+        input.Position = 0;
         var length = input.Length;
         using var buffer = new AlignedBuffer(ChunkBytes);
         using (var output = File.OpenHandle(destination, FileMode.Create, FileAccess.ReadWrite, FileShare.None,

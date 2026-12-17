@@ -10,6 +10,7 @@
     <ProjectReference Include="..\\DexTor.Domain\\DexTor.Domain.csproj" />
     <ProjectReference Include="..\\DexTor.Contracts\\DexTor.Contracts.csproj" />
     <ProjectReference Include="..\\DexTor.Qemu\\DexTor.Qemu.csproj" />
+    <ProjectReference Include="..\\DexTor.Release\\DexTor.Release.csproj" />
     <ProjectReference Include="..\\DexTor.Support\\DexTor.Support.csproj" />
     <ProjectReference Include="..\\DexTor.Platform.Windows\\DexTor.Platform.Windows.csproj" />
   </ItemGroup>

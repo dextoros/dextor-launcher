@@ -767,7 +767,7 @@ internal sealed partial class LauncherWizardWindow
             const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
             var capsHeight = DesignText.MeasureText("A", caption, Size.Empty, flags).Height;
             var bodyHeight = DesignText.MeasureText("A", value, Size.Empty, flags).Height;
-            var title = _title.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+            var title = _title.ToUpper(WizardFonts.TextCulture);
             var x = DesignText.Draw(g, title, caption, WizardDesign.TextSecondary, 0, (Height - capsHeight) / 2, 0.06f) + S(18);
             for (var i = 0; i < _facts.Length; i++)
             {
@@ -1144,7 +1144,7 @@ internal sealed partial class LauncherWizardWindow
             Font = WizardFonts.Get(12, 600);
         }
 
-        private string Caps => Text.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+        private string Caps => Text.ToUpper(WizardFonts.TextCulture);
 
         private int CapsWidth => (int)Math.Ceiling(DesignText.Width(Caps, Font, 0.06f));
 
@@ -1479,7 +1479,7 @@ internal sealed partial class LauncherWizardWindow
             {
                 var x = index * columnWidth + (index == 0 ? 0 : S(24));
                 if (index > 0) g.DrawLine(divider, index * columnWidth, top + S(18), index * columnWidth, top + S(58));
-                var caption = _columns[index].Caption.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+                var caption = _columns[index].Caption.ToUpper(WizardFonts.TextCulture);
                 DesignText.Draw(g, caption, captionFont, WizardDesign.TextSecondary, x, top + S(20) + (S(16) - captionHeight) / 2, 0.06f);
                 DesignText.DrawText(g, _columns[index].Value, valueFont,
                     new Rectangle(x, top + S(37) + (S(28) - valueHeight) / 2, columnWidth - S(28), valueHeight), WizardDesign.Text,
@@ -1872,7 +1872,7 @@ internal sealed partial class LauncherWizardWindow
             if (!string.IsNullOrEmpty(badge))
             {
                 using var badgeFont = WizardFonts.Get(12, 600);
-                var caps = badge.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+                var caps = badge.ToUpper(WizardFonts.TextCulture);
                 var size = DesignText.MeasureText(caps, badgeFont, Size.Empty, TextFormatFlags.NoPadding);
                 var width = (int)Math.Ceiling(DesignText.Width(caps, badgeFont, 0.06f, g)) + S(10) * 2;
                 var box = new Rectangle(right - width, (Height - S(24)) / 2, width, S(24));

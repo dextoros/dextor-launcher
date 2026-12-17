@@ -22,7 +22,7 @@ internal sealed partial class QemuRuntimePreparationService
     private readonly Func<string, string, CancellationToken, Task<int>> _install;
     private readonly IReadOnlyList<string> _installerUrls;
     private readonly string _installerSha512;
-    private readonly string _bundledRuntimePath;
+    private readonly string? _bundledRuntimePath;
     private readonly Func<string, Stream> _openDownloadFile;
 
     internal QemuRuntimePreparationService(
@@ -32,7 +32,8 @@ internal sealed partial class QemuRuntimePreparationService
         string? installerSha512 = null,
         string? bundledRuntimePath = null,
         IReadOnlyList<string>? fallbackInstallerUrls = null,
-        Func<string, Stream>? openDownloadFile = null)
+        Func<string, Stream>? openDownloadFile = null,
+        bool? singleFile = null)
     {
         _httpClient = httpClient ?? CreateHttpClient();
         _openDownloadFile = openDownloadFile ?? OpenDownloadFile;
@@ -41,14 +42,61 @@ internal sealed partial class QemuRuntimePreparationService
             ? QemuRuntimeDistribution.Default.InstallerUrls
             : new[] { installerUrl }.Concat(fallbackInstallerUrls ?? []).Distinct(StringComparer.Ordinal).ToArray();
         _installerSha512 = installerSha512 ?? InstallerSha512;
-        _bundledRuntimePath = bundledRuntimePath ?? Path.Combine(AppContext.BaseDirectory, "runtime", "qemu");
+        _bundledRuntimePath = bundledRuntimePath ?? DefaultBundledRuntimePath(AppContext.BaseDirectory, singleFile ?? PortableRuntimeManifest.IsSingleFile);
+        // The pins describe what the pinned installer unpacks to; a test that names another
+        // installer has nothing they could describe.
+        _pins = installerSha512 is null ? QemuRuntimePins.Default : null;
+    }
+
+    /// <summary>
+    /// Where a runtime that came with the launcher lies: <c>runtime/qemu</c> beside an installed
+    /// or packaged launcher. The portable launcher is one file and brings none, so for it there
+    /// is no such place - a folder of that name beside it in Downloads was put there by someone
+    /// else and is never looked at.
+    /// </summary>
+    internal static string? DefaultBundledRuntimePath(string applicationBaseDirectory, bool singleFile) =>
+        singleFile ? null : Path.Combine(applicationBaseDirectory, "runtime", "qemu");
+
+    private readonly QemuRuntimePins? _pins;
+
+    /// <summary>
+    /// The SHA-256 of every runtime file, compiled into the launcher; a runtime is used only
+    /// when its files hash to these. Replaceable in tests, whose stand-in runtimes are not QEMU.
+    /// </summary>
+    internal QemuRuntimePins? Pins
+    {
+        get => _pins;
+        init => _pins = value;
+    }
+
+    /// <summary>Why the runtime at <paramref name="runtimePath"/> is not the pinned one, or null.</summary>
+    private Task<string?> VerifyPinsAsync(string runtimePath, CancellationToken cancellationToken) =>
+        Pins is { } pins
+            ? Task.Run(() => pins.Verify(runtimePath, cancellationToken), cancellationToken)
+            : Task.FromResult<string?>(null);
+
+    private bool IsBundled(string runtimePath) =>
+        _bundledRuntimePath is not null && string.Equals(runtimePath, _bundledRuntimePath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Removes what the pins do not name and brings the file list up to date.</summary>
+    private void RemoveUnpinned(string runtimePath)
+    {
+        if (Pins is not { } pins) return;
+        try
+        {
+            if (pins.RemoveUnpinned(runtimePath) && File.Exists(Path.Combine(runtimePath, FileListName))) WriteFileList(runtimePath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // What could not be removed is found by the check that follows.
+        }
     }
 
     internal QemuRuntimeInspectionResult Inspect(string cacheRoot)
     {
-        if (HasBundledRuntimeLayout(_bundledRuntimePath))
+        if (_bundledRuntimePath is { } bundled && HasBundledRuntimeLayout(bundled))
         {
-            return new QemuRuntimeInspectionResult(true, _bundledRuntimePath);
+            return new QemuRuntimeInspectionResult(true, bundled);
         }
 
         var runtimePath = GetRuntimePath(cacheRoot);
@@ -68,7 +116,34 @@ internal sealed partial class QemuRuntimePreparationService
         var inspection = Inspect(cacheRoot);
         if (inspection.IsReady)
         {
-            return inspection;
+            // A runtime the launcher unpacked itself holds whatever else the installer brought
+            // (older launchers kept all of it) or was put there since; the start accepts the
+            // pinned files and nothing more, so the rest is removed. The copy that came with
+            // the launcher is never changed.
+            if (!IsBundled(inspection.RuntimePath)) RemoveUnpinned(inspection.RuntimePath);
+
+            // Inspect only counts files and sizes; before the runtime is started its files
+            // are hashed against the pins compiled into the launcher.
+            if (await VerifyPinsAsync(inspection.RuntimePath, cancellationToken) is not { } damage)
+            {
+                return inspection;
+            }
+
+            if (IsBundled(inspection.RuntimePath))
+            {
+                // The copy that came with the launcher is what the session starts; it is
+                // not replaced by a download behind its back.
+                return inspection with
+                {
+                    IsReady = false,
+                    ErrorMessage = IsPackaged()
+                        ? PackagedRuntimeMissingMessage
+                        : $"The virtualization runtime that comes with DexTor OS is damaged ({damage}) Reinstall DexTor OS."
+                };
+            }
+
+            // A downloaded runtime that no longer matches is unpacked afresh below.
+            inspection = inspection with { IsReady = false };
         }
 
         if (MustNotDownload(inspection, out var packagedFailure))
@@ -104,6 +179,15 @@ internal sealed partial class QemuRuntimePreparationService
                 || !Directory.Exists(Path.Combine(stagingPath, "share")))
             {
                 return inspection with { ErrorMessage = $"QEMU runtime extraction failed with code {exitCode}." };
+            }
+
+            // The installer was the pinned one; what it unpacked must be the pinned files too,
+            // before the folder is marked as a runtime. It unpacks more than those - other
+            // emulators, tools, documentation - and none of that is kept.
+            RemoveUnpinned(stagingPath);
+            if (await VerifyPinsAsync(stagingPath, cancellationToken) is { } mismatch)
+            {
+                return inspection with { ErrorMessage = $"The unpacked QEMU runtime failed its integrity check: {mismatch}" };
             }
 
             await File.WriteAllTextAsync(

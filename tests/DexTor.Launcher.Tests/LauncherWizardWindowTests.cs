@@ -151,6 +151,50 @@ public sealed class LauncherWizardWindowTests
     }
 
     [Fact]
+    public async Task TheProductIsHandedThePreparedImageAsAValueAndNothingGoesThroughTheEnvironment()
+    {
+        // A value the launcher was started with must not decide which image is written.
+        const string planted = @"C:\Temp\planted.iso";
+        var before = new[] { CreatorActionService.ReleaseSourceEnvVar, CreatorActionService.ReleaseSha256EnvVar }
+            .ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        Environment.SetEnvironmentVariable(CreatorActionService.ReleaseSourceEnvVar, planted);
+        Environment.SetEnvironmentVariable(CreatorActionService.ReleaseSha256EnvVar, new string('e', 64));
+        try
+        {
+            LiveImagePreparationResult? handed = null;
+            var inspection = ReadyImageInspection() with { SignatureBase64 = "c2lnbmF0dXJl", StatementBase64 = "c3RhdGVtZW50" };
+            using var window = new LauncherWizardWindow(
+                new TestLocalizer(),
+                CreateDependencies(
+                    inspection,
+                    inspectUsb: () => [new UsbDriveSnapshot(@"E:\", "USB", "exFAT", 64L * 1024 * 1024 * 1024, 60L * 1024 * 1024 * 1024, true, true,
+                        new UsbPhysicalIdentity(7, "id", "serial", 64L * 1024 * 1024 * 1024, "USB", "Stick", false, false, false))],
+                    create: (_, _) => throw new InvalidOperationException("the environment-based entry must not be used"),
+                    createFromImage: (drive, image, _) =>
+                    {
+                        handed = image;
+                        return Task.FromResult(new CreatorActionService.CreateUsbResult(false, drive.RootPath, CreatorActionService.CreateTransaction(), "stop"));
+                    }));
+            window.CreateControl();
+            await window.AdvanceAsync();
+            await window.AdvanceAsync();
+            await window.AdvanceAsync();
+            await window.AdvanceAsync();
+
+            handed.Should().NotBeNull();
+            handed!.LocalImagePath.Should().Be(inspection.LocalImagePath);
+            handed.SourceSha256.Should().Be(inspection.SourceSha256);
+            handed.SignatureBase64.Should().Be("c2lnbmF0dXJl", "the signature the image was verified with travels with it");
+            handed.StatementBase64.Should().Be("c3RhdGVtZW50", "and so does the statement it signs");
+            Environment.GetEnvironmentVariable(CreatorActionService.ReleaseSourceEnvVar).Should().Be(planted, "the wizard writes nothing into the environment");
+        }
+        finally
+        {
+            foreach (var (name, value) in before) Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+
+    [Fact]
     public Task TheCreatingCardRepaintsWholeWhenTheChartAppearsUnderTheStages() => RunWithMessageLoop(async () =>
     {
         // Testers saw the card's bottom edge from before the chart drawn across the chart:
@@ -451,7 +495,7 @@ public sealed class LauncherWizardWindowTests
         window.CreateControl();
         var selector = window.Controls.Find("DexTorLanguageSelector", true).Single()
             .Should().BeOfType<LauncherBranding.ThemedLanguageSelector>().Subject;
-        selector.LanguageCount.Should().Be(10);
+        selector.LanguageCount.Should().Be(16);
         LauncherBranding.ThemedLanguageSelector.MenuDirection.Should().Be(ToolStripDropDownDirection.AboveRight,
             "the selector is in the footer; a list opening downwards ran into the window edge");
         selector.BackColor.Should().Be(WizardDesign.Secondary);
@@ -813,6 +857,46 @@ public sealed class LauncherWizardWindowTests
         window.Controls.Find("WizardPrimaryButton", true).Single().Text.Should().Be("launcher.primary_action_start_dextor");
     }
 
+    [Fact]
+    public async Task WhileDexTorRestartsTheWizardKeepsItRunningAndReportsNoStop()
+    {
+        var state = SessionState.Running;
+        var restarting = false;
+        using var window = new LauncherWizardWindow(
+            new Localizer("en"),
+            CreateDependencies(
+                ReadyImageInspection(),
+                [@"E:\"],
+                start: (_, progress) =>
+                {
+                    progress.Report(new SessionStartProgress(SessionStartStage.Running));
+                    return Task.CompletedTask;
+                },
+                getSessionState: () => state,
+                isRestarting: () => restarting));
+        window.CreateControl();
+        for (var step = 0; step < 5; step++) await window.AdvanceAsync();
+        var observe = typeof(LauncherWizardWindow).GetMethod("ObserveVmState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var primary = window.Controls.Find("WizardPrimaryButton", true).Single();
+        var runningAction = primary.Text;
+
+        // The old QEMU has ended and the new one is not running yet.
+        restarting = true;
+        state = SessionState.SafeToEject;
+        observe.Invoke(window, null);
+
+        AllText(window).Should().NotContain(text => text.Contains("stopped unexpectedly", StringComparison.Ordinal)
+            || text.Contains("was shut down", StringComparison.Ordinal));
+        primary.Text.Should().Be(runningAction, "DexTor OS is still running for the operator");
+
+        // A restart that could not start DexTor OS again ends the session as a stop.
+        restarting = false;
+        observe.Invoke(window, null);
+
+        window.Controls.Find("WizardStatusTitle", true).Single().Text.Should().Be("DexTor OS stopped unexpectedly");
+        primary.Text.Should().Be("Start DexTor OS");
+    }
+
     [Theory]
     [InlineData(true, null, "DexTor OS was shut down")]
     [InlineData(false, null, "DexTor OS stopped unexpectedly")]
@@ -1031,6 +1115,113 @@ public sealed class LauncherWizardWindowTests
         window.Controls.Find("WizardPrimaryButton", true).Single().Text.Should().Be("launcher.primary_action_start_dextor");
         window.Controls.Find("WizardStepGlyphImage", true).Single().Text.Should().Be("✓");
         window.Controls.Find("WizardStepGlyphCreate", true).Single().Text.Should().Be("✓");
+    }
+
+    /// <summary>
+    /// What the check at start reports: the PC, and a DexTor stick at <paramref name="root"/>
+    /// when there is one.
+    /// </summary>
+    private static Task<LauncherWizardEnvironment> EnvironmentWith(string? root) =>
+        Task.FromResult(new LauncherWizardEnvironment(
+            new PreflightReport(true, []),
+            new LauncherContext { IsWhpxEnabled = true, IsDexTorUsb = root is not null, DextorRootPath = root }));
+
+    private static readonly UsbDriveSnapshot DexTorStickInList =
+        new(@"E:\", "DEXTOR", "exFAT", 64L * 1024 * 1024 * 1024, 20L * 1024 * 1024 * 1024, true, true);
+
+    [Fact]
+    public async Task ADexTorStickPluggedInOnTheDriveStepIsCheckedLikeOneThereAtStartAndNeverOfferedForErasing()
+    {
+        string? plugged = null;
+        var verified = new List<string>();
+        var erased = 0;
+        using var window = new LauncherWizardWindow(
+            new TestLocalizer(),
+            CreateDependencies(
+                ReadyImageInspection(),
+                inspectUsb: () => plugged is null ? [] : [DexTorStickInList],
+                refreshEnvironment: () => EnvironmentWith(plugged),
+                verifyDexTorUsb: (root, _, _) =>
+                {
+                    verified.Add(root);
+                    return Task.FromResult(new DexTorUsbReadinessResult(true));
+                },
+                confirmErase: _ => { erased++; return true; },
+                findDexTorUsb: () => plugged));
+        window.CreateControl();
+        await window.AdvanceAsync();
+        await window.AdvanceAsync();
+        await window.AdvanceAsync();
+        window.CurrentStep.Should().Be(LauncherWizardStep.Usb);
+
+        plugged = @"E:\";
+        await window.RefreshUsbNowAsync();
+
+        verified.Should().Equal(@"E:\");
+        window.CurrentStep.Should().Be(LauncherWizardStep.Complete);
+        window.Controls.Find("WizardPrimaryButton", true).Single().Text.Should().Be("launcher.primary_action_start_dextor");
+        erased.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ADexTorStickFoundOnlyAsTheEraseIsAskedForIsCheckedInsteadOfErased()
+    {
+        string? found = null;
+        var erased = 0;
+        var created = 0;
+        using var window = new LauncherWizardWindow(
+            new TestLocalizer(),
+            CreateDependencies(
+                ReadyImageInspection(),
+                // Windows already lists the drive; its DexTor folder is readable only a moment later.
+                inspectUsb: () => [DexTorStickInList],
+                refreshEnvironment: () => EnvironmentWith(found),
+                verifyDexTorUsb: (_, _, _) => Task.FromResult(new DexTorUsbReadinessResult(true)),
+                confirmErase: _ => { erased++; return true; },
+                create: (_, _) =>
+                {
+                    created++;
+                    return Task.FromResult(new CreatorActionService.CreateUsbResult(false, @"E:\", new CreatorTransaction(CreatorStep.Complete)));
+                },
+                findDexTorUsb: () => found));
+        window.CreateControl();
+        await window.AdvanceAsync();
+        await window.AdvanceAsync();
+        await window.AdvanceAsync();
+        window.CurrentStep.Should().Be(LauncherWizardStep.Usb);
+
+        found = @"E:\";
+        await window.AdvanceAsync();
+
+        erased.Should().Be(0);
+        created.Should().Be(0);
+        window.CurrentStep.Should().Be(LauncherWizardStep.Complete);
+    }
+
+    [Fact]
+    public async Task ADexTorStickThatFailedTheCheckAtStartCanStillBeWrittenAgain()
+    {
+        var erased = 0;
+        using var window = new LauncherWizardWindow(
+            new TestLocalizer(),
+            CreateDependencies(
+                ReadyImageInspection(),
+                inspectUsb: () => [DexTorStickInList],
+                refreshEnvironment: () => EnvironmentWith(@"E:\"),
+                verifyDexTorUsb: (_, _, _) => Task.FromResult(new DexTorUsbReadinessResult(false, "hash mismatch")),
+                confirmErase: _ => { erased++; return true; },
+                findDexTorUsb: () => @"E:"));
+        window.CreateControl();
+        await window.AdvanceAsync();
+        await window.AdvanceAsync();
+        await window.AdvanceAsync();
+        window.CurrentStep.Should().Be(LauncherWizardStep.Usb);
+
+        await window.RefreshUsbNowAsync();
+        window.CurrentStep.Should().Be(LauncherWizardStep.Usb, "the check already saw this stick and found it broken");
+
+        await window.AdvanceAsync();
+        erased.Should().Be(1);
     }
 
     [Fact]
@@ -1545,7 +1736,10 @@ public sealed class LauncherWizardWindowTests
         Func<bool>? isVmPausedForSpace = null,
         Func<Task<bool>>? resumeDexTor = null,
         Func<bool>? endedByGuestShutdown = null,
-        Action<string>? saveLanguage = null)
+        Func<bool>? isRestarting = null,
+        Action<string>? saveLanguage = null,
+        Func<UsbDriveSnapshot, LiveImagePreparationResult, IProgress<CreatorActionService.CreatorStepProgress>, Task<CreatorActionService.CreateUsbResult>>? createFromImage = null,
+        Func<string?>? findDexTorUsb = null)
     {
         inspection ??= new LiveImageCacheInspectionResult(
             true,
@@ -1568,11 +1762,13 @@ public sealed class LauncherWizardWindowTests
                 inspection.LocalImagePath,
                 inspection.SourceSha256,
                 inspection.SourceSizeBytes))),
+            FindDexTorUsb = findDexTorUsb,
             InspectUsbDrives = _ => Task.FromResult<IReadOnlyList<UsbDriveSnapshot>>((inspectUsb?.Invoke() ?? (usbCandidates ?? [])
                 .Select(path => new UsbDriveSnapshot(path, string.Empty, "exFAT", 64L * 1024 * 1024 * 1024, 48L * 1024 * 1024 * 1024, true, true))
                 .ToArray())),
             HasEnoughSpace = (_, _) => true,
             ConfirmErase = confirmErase ?? (_ => true),
+            CreateUsbFromImage = createFromImage,
             CreateUsb = (snapshot, progress) => create is not null
                 ? create(snapshot.RootPath, progress)
                 : Task.FromResult(new CreatorActionService.CreateUsbResult(
@@ -1589,6 +1785,7 @@ public sealed class LauncherWizardWindowTests
             GetSessionState = getSessionState ?? (() => SessionState.Running),
             GetSessionError = getSessionError ?? (() => null),
             EndedByGuestShutdown = endedByGuestShutdown,
+            IsDexTorRestarting = isRestarting,
             SaveLanguage = saveLanguage,
             IsVmPausedForSpace = isVmPausedForSpace,
             ResumeDexTor = resumeDexTor

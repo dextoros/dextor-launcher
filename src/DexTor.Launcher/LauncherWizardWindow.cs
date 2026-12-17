@@ -42,6 +42,12 @@ internal sealed class LauncherWizardDependencies
     internal required Func<CancellationToken, Task<IReadOnlyList<UsbDriveSnapshot>>> InspectUsbDrives { get; init; }
 
     /// <summary>
+    /// The root of a DexTor stick plugged in now, found the way the check at start finds it;
+    /// null when there is none. Null itself: a stick plugged in later is not looked for.
+    /// </summary>
+    internal Func<string?>? FindDexTorUsb { get; init; }
+
+    /// <summary>
     /// Readies the host for rewriting the stick - closes Explorer on it, declines AutoPlay -
     /// and undoes that when disposed; null does nothing.
     /// </summary>
@@ -52,6 +58,14 @@ internal sealed class LauncherWizardDependencies
     internal required Func<string, long, bool> HasEnoughSpace { get; init; }
     internal required Func<UsbDriveSnapshot, bool> ConfirmErase { get; init; }
     internal required Func<UsbDriveSnapshot, IProgress<CreatorActionService.CreatorStepProgress>, Task<CreatorActionService.CreateUsbResult>> CreateUsb { get; init; }
+
+    /// <summary>
+    /// Creates the stick from the image the wizard prepared, handed over as a value. When set it
+    /// is used instead of <see cref="CreateUsb"/> and nothing is put into the environment: the
+    /// image, its SHA-256 and its signature then cannot come from a variable the launcher was
+    /// started with.
+    /// </summary>
+    internal Func<UsbDriveSnapshot, LiveImagePreparationResult, IProgress<CreatorActionService.CreatorStepProgress>, Task<CreatorActionService.CreateUsbResult>>? CreateUsbFromImage { get; init; }
     /// <summary>Asks a running USB creation to stop; false when there is none.</summary>
     internal Func<bool>? CancelCreation { get; init; }
     internal required Func<string, IProgress<DexTorUsbVerificationProgress>, CancellationToken, Task<DexTorUsbReadinessResult>> VerifyDexTorUsb { get; init; }
@@ -72,6 +86,9 @@ internal sealed class LauncherWizardDependencies
     /// <summary>The session ended because DexTor OS shut itself down; null when it cannot tell.</summary>
     internal Func<bool>? EndedByGuestShutdown { get; init; }
 
+    /// <summary>DexTor OS restarted from inside and the launcher is starting it again.</summary>
+    internal Func<bool>? IsDexTorRestarting { get; init; }
+
     /// <summary>Bytes the stick lacks for the storage to reach its full size; null leaves the check out.</summary>
     internal Func<string, long>? StorageShortfall { get; init; }
 
@@ -83,6 +100,48 @@ internal sealed class LauncherWizardDependencies
 
     /// <summary>Shows the VM window whatever is on it, after a slow start; null hides the choice.</summary>
     internal Action? ShowVmWindowNow { get; init; }
+
+    /// <summary>
+    /// Whether the server has a newer DexTor OS than the verified stick at the given root. Never
+    /// throws for a failed lookup; null leaves the check out and nothing is ever offered.
+    /// </summary>
+    internal Func<string, CancellationToken, Task<OsUpdateDecision>>? CheckOsUpdate { get; init; }
+
+    /// <summary>
+    /// Updates the stick at the given root with the prepared image, keeping its Secure Storage
+    /// (see <see cref="StorageKeepingUpdate"/>). The token cancels only while the storage is copied.
+    /// </summary>
+    internal Func<string, LiveImagePreparationResult, IProgress<OsUpdateProgress>, CancellationToken, Task<OsUpdateResult>>? UpdateUsb { get; init; }
+
+    /// <summary>Every private storage an interrupted update left saved on this PC, oldest first.</summary>
+    internal Func<IReadOnlyList<PendingStorageBackup>>? FindPendingStorageBackups { get; init; }
+
+    /// <summary>
+    /// Looks at the verified, ready stick at the given root and removes every saved copy it
+    /// proves redundant (see <see cref="StorageKeepingUpdate.ReconcileWithStick"/>).
+    /// </summary>
+    internal Action<string>? ReconcileStorageBackups { get; init; }
+
+    /// <summary>Deletes one saved copy for good, after the person confirmed it.</summary>
+    internal Func<PendingStorageBackup, bool>? DeleteStorageBackup { get; init; }
+
+    /// <summary>Whether the drive at the given root is a ready DexTor stick with a storage of its own.</summary>
+    internal Func<string, bool>? StickHoldsStorage { get; init; }
+
+    /// <summary>Asks whether the storage on a working stick may be replaced by the saved copy; null asks in the wizard's own dialog.</summary>
+    internal Func<PendingStorageBackup, bool>? ConfirmReplaceStorage { get; init; }
+
+    /// <summary>Asks whether a saved copy may be deleted for good; null asks in the wizard's own dialog.</summary>
+    internal Func<PendingStorageBackup, bool>? ConfirmDeleteStorageBackup { get; init; }
+
+    /// <summary>Creates the chosen drive and puts the saved Secure Storage back on it.</summary>
+    internal Func<UsbDriveSnapshot, LiveImagePreparationResult, PendingStorageBackup, IProgress<CreatorActionService.CreatorStepProgress>, Task<CreatorActionService.CreateUsbResult>>? RestoreStorageToUsb { get; init; }
+
+    /// <summary>
+    /// Asks whether to create a drive without the Secure Storage that is saved on this PC; null
+    /// asks in the wizard's own dialog.
+    /// </summary>
+    internal Func<PendingStorageBackup, bool>? ConfirmCreateWithoutRestore { get; init; }
 }
 
 /// <summary>
@@ -184,7 +243,7 @@ internal sealed partial class LauncherWizardWindow : Form
         BackColor = WizardDesign.Window;
         ForeColor = WizardDesign.Text;
         DoubleBuffered = true;
-        // Chinese needs its own face before any text is made; see WizardFonts.Cjk.
+        // Chinese, Japanese, Korean and Hindi need their own face before any text is made; see WizardFonts.ScriptFamilyName.
         WizardFonts.UseLanguage(localizer.TryGetLanguage(out var startLanguage) ? startLanguage : null);
         Font = WizardFonts.Get(14, 400);
         TrySetWindowIcon();
@@ -665,14 +724,25 @@ internal sealed partial class LauncherWizardWindow : Form
                     _environment.Context.DextorRootPath!,
                     usbProgress,
                     CancellationToken.None);
+                if (check != _hostCheckRun) return;
                 if (verification.IsReady)
                 {
                     _existingUsbVerified = true;
+                    // The stick is looked at before any saved storage is announced: a copy
+                    // this stick proves redundant is removed, and only what is left is offered.
+                    ReconcileSavedStorage(_environment.Context.DextorRootPath);
+                    if (_environment.Preflight.CanContinueWithWarnings && TryShowPendingStorageBackup()) return;
+                    // A newer DexTor OS on the server is offered here; without an answer
+                    // the page is the one it always was.
+                    if (await TryOfferOsUpdateAsync(() => check == _hostCheckRun)) return;
                     await ShowExistingUsbReadyAsync();
                     return;
                 }
             }
 
+            // A private storage an interrupted update left on this PC is announced before
+            // anything else is offered.
+            if (_environment.Preflight.CanContinueWithWarnings && TryShowPendingStorageBackup()) return;
             RenderHostResult(panel, _environment.Preflight);
         }
         catch (Exception exception) when (check == _hostCheckRun)
@@ -979,7 +1049,9 @@ internal sealed partial class LauncherWizardWindow : Form
                 _imageInspection.LocalImagePath,
                 _imageInspection.SourceSha256,
                 _imageInspection.SourceSizeBytes,
-                SigningKey: _imageInspection.SigningKey);
+                SigningKey: _imageInspection.SigningKey,
+                SignatureBase64: _imageInspection.SignatureBase64,
+                StatementBase64: _imageInspection.StatementBase64);
             RenderImageReady();
             return;
         }
@@ -1006,10 +1078,12 @@ internal sealed partial class LauncherWizardWindow : Form
 
     private void RenderImageInspectionFailed()
     {
-        // A signature that does not hold says so, and so does an address outside dextoros.com;
-        // anything else - no answer from the release index above all - reads as the download
-        // failing, which it is.
-        var key = _imageInspection?.ErrorMessageKey is LiveImagePreparationService.SignatureFailedKey or LiveImagePreparationService.UntrustedSourceKey
+        // A signature that does not hold says so, and so do an address outside dextoros.com and
+        // an image older than one already verified here; anything else - no answer from the
+        // release index above all - reads as the download failing, which it is.
+        var key = _imageInspection?.ErrorMessageKey is LiveImagePreparationService.SignatureFailedKey
+                or LiveImagePreparationService.UntrustedSourceKey
+                or LiveImagePreparationService.RollbackKey
             ? _imageInspection.ErrorMessageKey
             : LiveImagePreparationService.DownloadFailedKey;
         RenderImageFailure(new LiveImagePreparationResult(false, _imageInspection?.SourceUrl, null, null, 0,
@@ -1128,6 +1202,11 @@ internal sealed partial class LauncherWizardWindow : Form
                 detail = _localizer.T("launcher.wizard.image.failed_source_detail");
                 action = _localizer.T("launcher.wizard.image.retry");
                 break;
+            case LiveImagePreparationService.RollbackKey:
+                title = _localizer.T("launcher.wizard.image.failed_rollback_title");
+                detail = _localizer.T("launcher.wizard.image.failed_rollback_detail");
+                action = _localizer.T("launcher.wizard.image.retry");
+                break;
             case LiveImagePreparationService.NoSpaceKey:
                 var args = failure.ErrorMessageArgs ?? new Dictionary<string, string>();
                 long Read(string key) => args.TryGetValue(key, out var text) && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : 0;
@@ -1174,7 +1253,7 @@ internal sealed partial class LauncherWizardWindow : Form
         var downloaded = CreateRow("WizardImageDownloaded", WizardIcon.Download, ImageName(), null);
         downloaded.SetTrailing(new RowStatus(_localizer.T("launcher.wizard.image.value_downloaded", Args(("size", size > 0 ? FormatBytes(size) : "—"))), RowStatus.Kind.Ok));
         card.Controls.Add(downloaded);
-        // An image only gets here once the release key's signature and the SHA-256 both held.
+        // An image only gets here once the release key's signed statement held and described it.
         var signature = CreateRow("WizardImageSignature", WizardIcon.ShieldCheck, _localizer.T("launcher.wizard.image.signature"), null);
         signature.SetTrailing(new RowStatus(_localizer.T("launcher.wizard.image.value_verified"), RowStatus.Kind.Ok));
         card.Controls.Add(signature);
@@ -1456,6 +1535,10 @@ internal sealed partial class LauncherWizardWindow : Form
             return;
         }
 
+        // A DexTor stick that arrived while the image was being downloaded, or since the last
+        // look, is never offered for erasing: it goes through the check a stick at start gets.
+        if (await RecheckIfDexTorStickArrivedAsync()) return;
+
         _usbRefreshInProgress = true;
         var selectedIdentity = (_usbList.SelectedItem as UsbListItem)?.Snapshot.PhysicalIdentity?.UniqueId;
         var selectedRoot = (_usbList.SelectedItem as UsbListItem)?.Snapshot.RootPath;
@@ -1706,6 +1789,17 @@ internal sealed partial class LauncherWizardWindow : Form
             return;
         }
 
+        // The last look before an erase: a DexTor stick plugged in between two polls of the
+        // list is checked like one present at start, not erased.
+        if (await RecheckIfDexTorStickArrivedAsync()) return;
+
+        // Restoring a saved Secure Storage, or creating a drive while one waits on this PC.
+        var recovering = _updateMode == UpdateMode.Recover ? _recoverBackup : null;
+        if (!ConfirmStorageChoice(selected, recovering))
+        {
+            return;
+        }
+
         if (!_dependencies.ConfirmErase(selected))
         {
             return;
@@ -1720,9 +1814,15 @@ internal sealed partial class LauncherWizardWindow : Form
         _closeButton.FitWidth();
         LayoutActionBar();
 
-        Environment.SetEnvironmentVariable(CreatorActionService.ReleaseSourceEnvVar, _preparedImage.LocalImagePath);
-        Environment.SetEnvironmentVariable(CreatorActionService.ReleaseSha256EnvVar, _preparedImage.SourceSha256);
-        Environment.SetEnvironmentVariable(CreatorActionService.ReleaseCacheEnvVar, DexTorStorage.Release);
+        var preparedImage = _preparedImage;
+        if (_dependencies.CreateUsbFromImage is null)
+        {
+            // Only for a host that takes no image (the tests' stand-ins): the product is handed
+            // the image itself below and reads nothing from the environment.
+            Environment.SetEnvironmentVariable(CreatorActionService.ReleaseSourceEnvVar, preparedImage.LocalImagePath);
+            Environment.SetEnvironmentVariable(CreatorActionService.ReleaseSha256EnvVar, preparedImage.SourceSha256);
+            Environment.SetEnvironmentVariable(CreatorActionService.ReleaseCacheEnvVar, DexTorStorage.Release);
+        }
 
         _creatingUsb = true;
         _abortRequested = false;
@@ -1744,7 +1844,11 @@ internal sealed partial class LauncherWizardWindow : Form
                 if (_lastCreateProgress is { } last) UpdateCreateProgress(last);
             };
             heartbeat.Start();
-            result = await _dependencies.CreateUsb(selected, progress);
+            result = recovering is not null && _dependencies.RestoreStorageToUsb is { } restoreStorage
+                ? await restoreStorage(selected, preparedImage, recovering, progress)
+                : _dependencies.CreateUsbFromImage is { } createFromImage
+                ? await createFromImage(selected, preparedImage, progress)
+                : await _dependencies.CreateUsb(selected, progress);
             heartbeat.Stop();
         }
         catch (Exception exception)
@@ -1768,6 +1872,8 @@ internal sealed partial class LauncherWizardWindow : Form
 
         if (result.Success)
         {
+            // A restored storage is back on a stick; the next drive is an ordinary one.
+            if (recovering is not null) ResetUpdateState();
             ShowComplete(result);
         }
         else
@@ -1990,6 +2096,15 @@ internal sealed partial class LauncherWizardWindow : Form
         }
 
         if (details.Count > 0) AddDetails(_statusCard, details.ToArray(), offset: 72);
+        if (_updateMode == UpdateMode.Recover && _recoverBackup is not null)
+        {
+            // A restore that failed: the one thing the person must know is where the storage
+            // is - still saved here, or already on the drive when only a later step failed.
+            var stillSaved = FindPendingStorageBackups().Any(backup => backup.Manifest.Id == _recoverBackup.Manifest.Id);
+            _statusCard.Controls.Add(CreateNotice("WizardSavedStorageNotice", Tone.Warning, WizardIcon.ShieldCheck,
+                _localizer.T(stillSaved ? "launcher.update.failed.backup_kept" : "launcher.update.failed.storage_on_drive")));
+        }
+
         ConfigureActions(false, _localizer.T("launcher.wizard.complete.start_over"), true, PrimaryMark.None);
     }
 
@@ -2026,6 +2141,8 @@ internal sealed partial class LauncherWizardWindow : Form
 
     private async Task ShowExistingUsbReadyAsync()
     {
+        // The stick is started as it is: an update that was begun and left is over.
+        if (_updateMode == UpdateMode.Update) ResetUpdateState();
         SetStep(LauncherWizardStep.Complete);
         var panel = CreatePage(
             _localizer.T("launcher.wizard.existing.title"),
@@ -2272,7 +2389,30 @@ internal sealed partial class LauncherWizardWindow : Form
         }
     }
 
-    private void ShowLaunchFailed(string reason)
+    /// <summary>
+    /// The texts for a start refused because the image is not a verified DexTor OS release:
+    /// said in the wizard's language and without the virtualization hint the other failures get.
+    /// </summary>
+    internal static (string TitleKey, string DetailKey) ImageTrustFailureKeys(SystemImageTrustFailure failure) => failure switch
+    {
+        SystemImageTrustFailure.SignatureInvalid => ("launcher.wizard.vm.image_untrusted", "launcher.wizard.vm.image_signature_invalid_detail"),
+        SystemImageTrustFailure.SignatureMissingOffline => ("launcher.wizard.vm.image_unverified", "launcher.wizard.vm.image_signature_offline_detail"),
+        SystemImageTrustFailure.SignatureNotPublished => ("launcher.wizard.vm.image_unverified", "launcher.wizard.vm.image_signature_unpublished_detail"),
+        _ => ("launcher.wizard.vm.image_untrusted", "launcher.wizard.vm.image_mismatch_detail")
+    };
+
+    /// <summary>The image-trust refusal inside a failed start, if that is what it was.</summary>
+    internal static SystemImageTrustFailure? ImageTrustFailureOf(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SystemImageTrustException refused) return refused.Failure;
+        }
+
+        return null;
+    }
+
+    private void ShowLaunchFailed(string reason, SystemImageTrustFailure? imageTrust = null)
     {
         SetStep(LauncherWizardStep.Complete);
         var panel = CreatePage(
@@ -2282,7 +2422,10 @@ internal sealed partial class LauncherWizardWindow : Form
         card.Name = "WizardStatusCard";
         card.Controls.Add(CreateCaption(_localizer.T("launcher.wizard.vm.launch_caption")));
         _launchFailure = reason;
-        var block = new ErrorBlock(S(RowWidth), _localizer.T("launcher.wizard.vm.failed"), _localizer.T("launcher.wizard.vm.failed_detail")) { Name = "WizardLaunchError" };
+        var (titleKey, detailKey) = imageTrust is { } failure
+            ? ImageTrustFailureKeys(failure)
+            : ("launcher.wizard.vm.failed", "launcher.wizard.vm.failed_detail");
+        var block = new ErrorBlock(S(RowWidth), _localizer.T(titleKey), _localizer.T(detailKey)) { Name = "WizardLaunchError" };
         card.Controls.Add(block);
         _pageStatus = block.TitleText;
         _pageDetail = block.DetailText;
@@ -2303,6 +2446,13 @@ internal sealed partial class LauncherWizardWindow : Form
             return;
         }
 
+        // A page of the update flow names its own primary action.
+        if (_updatePrimary is { } updatePrimary)
+        {
+            await updatePrimary();
+            return;
+        }
+
         switch (_step)
         {
             case LauncherWizardStep.Intro:
@@ -2312,7 +2462,12 @@ internal sealed partial class LauncherWizardWindow : Form
                 await HandleHostPrimaryAsync();
                 break;
             case LauncherWizardStep.Image:
-                if (_preparedImage?.Success == true)
+                if (_preparedImage?.Success == true && _updateMode == UpdateMode.Update)
+                {
+                    // Updating the stick that is plugged in: no drive is chosen.
+                    await RunOsUpdateAsync();
+                }
+                else if (_preparedImage?.Success == true)
                 {
                     await ShowUsbAsync();
                 }
@@ -2404,6 +2559,7 @@ internal sealed partial class LauncherWizardWindow : Form
         await Task.Yield();
         var failed = false;
         string? reason = null;
+        SystemImageTrustFailure? imageTrust = null;
         try
         {
             var progress = new Progress<SessionStartProgress>(update =>
@@ -2474,6 +2630,7 @@ internal sealed partial class LauncherWizardWindow : Form
         {
             failed = true;
             reason = exception.Message;
+            imageTrust = ImageTrustFailureOf(exception);
             StopBootProgress(booted: false);
         }
         finally
@@ -2487,7 +2644,7 @@ internal sealed partial class LauncherWizardWindow : Form
             }
         }
 
-        if (failed) ShowLaunchFailed(reason ?? string.Empty);
+        if (failed) ShowLaunchFailed(reason ?? string.Empty, imageTrust);
     }
 
     private async Task StopVmAsync()
@@ -2662,6 +2819,8 @@ internal sealed partial class LauncherWizardWindow : Form
     private void ObserveVmState()
     {
         if (!_vmRunning || _vmStopRequested || _emergencyShutdownInProgress || _dependencies.GetSessionState() == SessionState.Running) return;
+        // DexTor OS restarted from inside and is being started again: still running.
+        if (_dependencies.IsDexTorRestarting?.Invoke() == true) return;
         _vmStateTimer.Stop();
         _vmRunning = false;
         _vmHasRun = false;
@@ -2944,6 +3103,13 @@ internal sealed partial class LauncherWizardWindow : Form
         _copyright.Text = LauncherBranding.FooterText(_localizer);
         _actionBar.PerformLayout();
 
+        // A page of the update flow shows itself again; it belongs to none of the steps below.
+        if (_updateView is { } updateView)
+        {
+            updateView();
+            return;
+        }
+
         switch (_step)
         {
             case LauncherWizardStep.Intro:
@@ -3036,6 +3202,8 @@ internal sealed partial class LauncherWizardWindow : Form
         _onLaunchPage = false;
         _launchView = null;
         _launchFailure = null;
+        _updateView = null;
+        _updatePrimary = null;
         return page;
     }
 
@@ -3340,6 +3508,11 @@ internal sealed partial class LauncherWizardWindow : Form
             // has mounted it, instead of on the next five-second poll.
             _ = RunGuardedAsync(RefreshUsbAfterDeviceChangeAsync);
         }
+        else if (IsDeviceArrivalOrRemovalMessage(message.Msg, message.WParam)
+            && _step is LauncherWizardStep.HostCheck or LauncherWizardStep.Image)
+        {
+            _ = RunGuardedAsync(RecheckAfterDeviceChangeAsync);
+        }
     }
 
     private async Task RefreshUsbAfterDeviceChangeAsync()
@@ -3347,6 +3520,56 @@ internal sealed partial class LauncherWizardWindow : Form
         await Task.Delay(700);
         await RefreshUsbCandidatesAsync();
     }
+
+    private async Task RecheckAfterDeviceChangeAsync()
+    {
+        await Task.Delay(700);
+        await RecheckIfDexTorStickArrivedAsync();
+    }
+
+    /// <summary>
+    /// A DexTor stick plugged in after the check at start is looked at the way one that was
+    /// there before is: verified, any copy of its storage on this PC reconciled with it, an
+    /// update that keeps the storage offered, then the ready page. Until this it showed up only
+    /// in the drive list, as a drive to erase with its Secure Storage on it. A stick the check
+    /// already saw - one that failed verification and is being written again - is not asked
+    /// about twice. True when the check was started again.
+    /// </summary>
+    private async Task<bool> RecheckIfDexTorStickArrivedAsync()
+    {
+        if (_dependencies.FindDexTorUsb is not { } find
+            || _step is not (LauncherWizardStep.HostCheck or LauncherWizardStep.Image or LauncherWizardStep.Usb)
+            || _busy
+            || _creatingUsb
+            || _updateRunning
+            || _updateMode != UpdateMode.None
+            || _environment is null)
+        {
+            return false;
+        }
+
+        string? root;
+        try
+        {
+            root = find();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(root) || SameDriveRoot(root, _environment.Context.DextorRootPath))
+        {
+            return false;
+        }
+
+        await ShowHostCheckAsync();
+        return true;
+    }
+
+    private static bool SameDriveRoot(string? first, string? second) =>
+        first is not null && second is not null
+        && string.Equals(first.TrimEnd('\\', '/'), second.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsDeviceArrivalOrRemovalMessage(int message, IntPtr eventCode) =>
         message == 0x0219 && (eventCode == new IntPtr(0x8000) || eventCode == new IntPtr(0x8004));

@@ -30,6 +30,12 @@ $wixBuildDir = Join-Path $releaseRoot 'wix-build'
 $installerProject = Join-Path $repoRoot 'packaging\DexTor.Installer\DexTor.Installer.wixproj'
 $setupProject = Join-Path $repoRoot 'packaging\DexTor.Setup\DexTor.Setup.wixproj'
 $noticesPath = Join-Path $repoRoot 'packaging\THIRD-PARTY-NOTICES.md'
+$qemuPinsPath = Join-Path $repoRoot 'runtime\qemu-runtime-pins.json'
+
+. (Join-Path $PSScriptRoot 'lib\QemuRuntimePins.ps1')
+# With or without a bundled QEMU, the launcher carries the pins: they must describe the
+# QEMU that runtime\qemu-manifest.json makes it download.
+Assert-QemuPinsMatchManifest -PinsPath $qemuPinsPath -ManifestPath (Join-Path $repoRoot 'runtime\qemu-manifest.json')
 
 if (-not $releaseRoot.StartsWith($releaseBase + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Resolved release directory is outside the expected output root: $releaseRoot"
@@ -86,6 +92,11 @@ if ($QemuRuntimePath) {
             throw "QEMU payload SHA-256 mismatch: $($file.path)"
         }
     }
+
+    # The payload's own list was just checked against the payload; what the launcher trusts
+    # is the list compiled into it. A payload that disagrees with that list would be refused
+    # at every start, so the build stops here.
+    Assert-QemuPayloadMatchesPins -PayloadPath $QemuRuntimePath -PinsPath $qemuPinsPath
 }
 
 if (Test-Path -LiteralPath $releaseRoot) {
@@ -310,8 +321,12 @@ $signToolPath = $null
 if ($Mode -ne 'UnsignedTest') {
     Write-Host "[3/7] Signing and verifying application payload..."
     $signToolPath = Find-SignTool
+    # The bundled QEMU is left exactly as it is: the launcher starts it only when every file
+    # has its pinned SHA-256, and a signature added here would change the file.
+    $qemuPayloadPrefix = (Join-Path $publishDir 'runtime\qemu') + [System.IO.Path]::DirectorySeparatorChar
     $peFiles = Get-ChildItem -LiteralPath $publishDir -Recurse -File |
-        Where-Object { $_.Extension -in @('.exe', '.dll') }
+        Where-Object { $_.Extension -in @('.exe', '.dll') } |
+        Where-Object { -not $_.FullName.StartsWith($qemuPayloadPrefix, [System.StringComparison]::OrdinalIgnoreCase) }
 
     foreach ($file in $peFiles) {
         $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
@@ -325,6 +340,11 @@ if ($Mode -ne 'UnsignedTest') {
     }
 } else {
     Write-Host "[3/7] Skipping signing for the explicit UnsignedTest build."
+}
+
+if ($QemuRuntimePath) {
+    # Once more on what is about to be packaged, after every step that touched the folder.
+    Assert-QemuPayloadMatchesPins -PayloadPath (Join-Path $publishDir 'runtime\qemu') -PinsPath $qemuPinsPath
 }
 
 Write-Host "[4/7] Building MSI..."

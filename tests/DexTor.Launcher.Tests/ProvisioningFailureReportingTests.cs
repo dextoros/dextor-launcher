@@ -143,7 +143,9 @@ public sealed class ProvisioningFailureReportingTests
         UsbProvisioningStatus status,
         string expectedKey)
     {
-        var result = UsbProvisionerClient.BuildProvisioningFailure(Result(status), "E:\\", Transaction);
+        // What the provisioner established is what it says itself: a status alone is not it.
+        var result = UsbProvisionerClient.BuildProvisioningFailure(
+            Result(status) with { DiskUnchanged = status != UsbProvisioningStatus.InterruptedAfterDiskChange }, "E:\\", Transaction);
 
         result.ErrorSafetyMessageKey.Should().Be(expectedKey);
     }

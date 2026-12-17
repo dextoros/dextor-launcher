@@ -4,21 +4,32 @@ namespace DexTor.Provisioner;
 
 public interface IHybridDiskWriter
 {
+    /// <param name="image">
+    /// The image to write, as a seekable stream. A stream, not a path: the provisioner reads
+    /// the one file it has verified and holds open (<see cref="VerifiedImage"/>), and a path
+    /// opened again here could by then lead to another file.
+    /// </param>
     /// <param name="progress">Bytes written, and then read back when <paramref name="verify"/> is set.</param>
     /// <param name="verify">Read the image back at once; false leaves it to <see cref="VerifyAsync"/>.</param>
     Task<HybridGptLayout> WriteAsync(
-        string imagePath,
+        Stream image,
         int diskNumber,
         long diskCapacityBytes,
         IProgress<long>? progress = null,
         bool verify = true,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Reads the written image back from the disk and compares it with the file; throws when they differ.</summary>
+    /// <summary>Reads the written image back from the disk and compares it with the image; throws when they differ.</summary>
+    /// <param name="expectedImageSha256">
+    /// The signed SHA-256 of the image. The image is hashed again as it is compared, and a
+    /// different digest fails the check: what the stick was compared with is then known to be
+    /// the signed image, not merely whatever the file held at that moment.
+    /// </param>
     /// <param name="progress">Bytes compared, out of the image size.</param>
     Task VerifyAsync(
-        string imagePath,
+        Stream image,
         int diskNumber,
+        byte[]? expectedImageSha256 = null,
         IProgress<long>? progress = null,
         CancellationToken cancellationToken = default) => Task.CompletedTask;
 
@@ -35,7 +46,7 @@ public interface IHybridDiskWriter
 public sealed partial class PhysicalHybridDiskWriter : IHybridDiskWriter
 {
     public async Task<HybridGptLayout> WriteAsync(
-        string imagePath,
+        Stream image,
         int diskNumber,
         long diskCapacityBytes,
         IProgress<long>? progress = null,
@@ -48,13 +59,6 @@ public sealed partial class PhysicalHybridDiskWriter : IHybridDiskWriter
         }
 
         var physicalDrive = $@"\\.\PhysicalDrive{diskNumber}";
-        await using var source = new FileStream(
-            imagePath,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            4 * 1024 * 1024,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
         await using var destination = await OpenPhysicalDriveAsync(
             () => new FileStream(
                 physicalDrive,
@@ -66,7 +70,7 @@ public sealed partial class PhysicalHybridDiskWriter : IHybridDiskWriter
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var layout = await HybridGptDiskWriter.WriteAsync(
-            source,
+            image,
             destination,
             diskCapacityBytes,
             progress,
@@ -82,8 +86,9 @@ public sealed partial class PhysicalHybridDiskWriter : IHybridDiskWriter
     /// Windows file cache, so what is compared is what the stick holds.
     /// </summary>
     public async Task VerifyAsync(
-        string imagePath,
+        Stream image,
         int diskNumber,
+        byte[]? expectedImageSha256 = null,
         IProgress<long>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -92,13 +97,11 @@ public sealed partial class PhysicalHybridDiskWriter : IHybridDiskWriter
             throw new PlatformNotSupportedException("Raw USB provisioning is supported only on Windows.");
         }
 
-        await using var source = new FileStream(imagePath, FileMode.Open, FileAccess.Read, FileShare.Read,
-            4 * 1024 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
         // Unbuffered: what is compared comes from the stick, never from memory.
         await using var disk = await OpenPhysicalDriveAsync(
             () => UnbufferedReadStream.OpenDevice($@"\\.\PhysicalDrive{diskNumber}"),
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        await HybridGptDiskWriter.VerifyAsync(source, disk, progress, cancellationToken).ConfigureAwait(false);
+        await HybridGptDiskWriter.VerifyAsync(image, disk, progress, expectedImageSha256, cancellationToken).ConfigureAwait(false);
     }
 
     private const uint IoctlDiskUpdateProperties = 0x00070140;
@@ -254,6 +257,7 @@ public static class HybridGptDiskWriter
         Stream hybridIso,
         Stream disk,
         IProgress<long>? progress = null,
+        byte[]? expectedImageSha256 = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(hybridIso);
@@ -272,10 +276,11 @@ public static class HybridGptDiskWriter
             entriesLength,
             checked((long)backupEntriesLba * SectorSize),
             progress is null ? null : new InlineProgress<long>(progress.Report),
+            expectedImageSha256,
             cancellationToken);
     }
 
-    /// <param name="verify">Read the image back at once; false leaves it to <see cref="VerifyAsync(Stream, Stream, IProgress{long}?, CancellationToken)"/>.</param>
+    /// <param name="verify">Read the image back at once; false leaves it to <see cref="VerifyAsync(Stream, Stream, IProgress{long}?, byte[], CancellationToken)"/>.</param>
     public static async Task<HybridGptLayout> WriteAsync(
         Stream hybridIso,
         Stream destinationDisk,
@@ -362,6 +367,7 @@ public static class HybridGptDiskWriter
             sourceEntriesLength,
             checked((long)sourceBackupEntriesLba * SectorSize),
             progress is null ? null : new InlineProgress<long>(checkedBytes => progress.Report(isoLength + checkedBytes)),
+            expectedImageSha256: null,
             cancellationToken).ConfigureAwait(false);
         return layout;
     }
@@ -505,8 +511,14 @@ public static class HybridGptDiskWriter
         long primaryEntriesLength,
         long oldBackupEntriesOffset,
         InlineProgress<long>? progress,
+        byte[]? expectedImageSha256,
         CancellationToken cancellationToken)
     {
+        // The image is hashed as it is read for the comparison, so the bytes the stick was
+        // compared with are the ones the signature covers.
+        using var imageHash = expectedImageSha256 is null
+            ? null
+            : System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
         var excluded = new (long Start, long End)[]
         {
             (458, 462),
@@ -524,6 +536,7 @@ public static class HybridGptDiskWriter
             destination.Position = offset;
             await source.ReadExactlyAsync(sourceBuffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
             await destination.ReadExactlyAsync(destinationBuffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+            imageHash?.AppendData(sourceBuffer, 0, count);
 
             foreach (var range in excluded)
             {
@@ -542,6 +555,11 @@ public static class HybridGptDiskWriter
             }
 
             progress?.Report(offset + count);
+        }
+
+        if (imageHash is not null && !imageHash.GetHashAndReset().AsSpan().SequenceEqual(expectedImageSha256))
+        {
+            throw new ImageAuthenticityException("The DexTor OS image changed while it was being written to the USB.");
         }
     }
 

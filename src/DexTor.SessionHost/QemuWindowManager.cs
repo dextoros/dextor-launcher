@@ -32,8 +32,20 @@ internal static partial class QemuWindowManager
     /// <summary>The longest the guard waits for "desktop" - a storage screen left open for good ends it.</summary>
     private static readonly TimeSpan DesktopWaitLimit = TimeSpan.FromMinutes(30);
 
-    /// <summary>The most a reveal waits for the maximized window's first frame before the curtain goes.</summary>
+    /// <summary>The most a reveal waits for the window to be maximized before the curtain goes.</summary>
     private static readonly TimeSpan SettleLimit = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long the maximized window is given to draw its first frame under the curtain.</summary>
+    private static readonly TimeSpan SettleFrameDelay = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// How long the curtain stays over QEMU's placeholder once SDL has shown it during the boot:
+    /// the guest's mode change it means is over by then. Nothing looks at the screen to tell.
+    /// </summary>
+    internal static readonly TimeSpan PlaceholderHold = TimeSpan.FromSeconds(2);
+
+    /// <summary>The longest the curtain waits after a restart for the guest to draw again.</summary>
+    internal static readonly TimeSpan RestartCoverLimit = ScreendumpGate.RestartLimit;
 
     private const int Hide = 0;
 
@@ -85,6 +97,8 @@ internal static partial class QemuWindowManager
 
             if (window == IntPtr.Zero)
             {
+                // Nothing to reveal; the screen is not looked at any more either.
+                options.Revealed?.Invoke();
                 watcher?.Dispose();
                 return true;
             }
@@ -134,7 +148,10 @@ internal static partial class QemuWindowManager
                 return drew;
             }
 
-            await ShowBehindCurtainAsync(process, window, watcher, guestScreen, options, cancellationToken).ConfigureAwait(false);
+            // From here on the screen may show what is private - the storage screen, the
+            // session - and is not looked at again in this boot (ScreendumpGate).
+            options.Revealed?.Invoke();
+            await ShowBehindCurtainAsync(process, window, watcher, options, cancellationToken).ConfigureAwait(false);
             var shown = new ShownWindow(window, watcher) { Guarding = true };
             s_shown.AddOrUpdate(process, shown);
             if (watcher is not null) _ = DisposeWhenGoneAsync(watcher, process);
@@ -144,6 +161,7 @@ internal static partial class QemuWindowManager
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
         {
             // Window placement must never fail VM startup; a window that was ready is shown.
+            options.Revealed?.Invoke();
             if (ready && window != IntPtr.Zero)
             {
                 MarkRevealed(process.Id);
@@ -157,13 +175,12 @@ internal static partial class QemuWindowManager
 
     /// <summary>
     /// The curtain first, then the window moved to the launcher's monitor and maximized under
-    /// it; the curtain lifts once the window is maximized and the guest has drawn into it.
+    /// it; the curtain lifts once the window is maximized and has had a moment to draw.
     /// </summary>
     private static async Task ShowBehindCurtainAsync(
         IQemuProcess process,
         IntPtr window,
         QemuWindowWatcher? watcher,
-        Func<CancellationToken, Task<GuestScreen>> guestScreen,
         VmWindowOptions options,
         CancellationToken cancellationToken)
     {
@@ -185,23 +202,34 @@ internal static partial class QemuWindowManager
             await Task.Delay(15, cancellationToken).ConfigureAwait(false);
         }
 
-        // One more picture after the window took its size: that frame was drawn into it.
-        while (DateTime.UtcNow < settleBy && !process.HasExited
-               && await guestScreen(cancellationToken).ConfigureAwait(false) != GuestScreen.Picture)
-        {
-            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
-        }
+        // A moment for SDL to draw into the window at its new size. This used to be one more
+        // screendump with a picture; the screen is no longer looked at once the window is shown.
+        await Task.Delay(SettleFrameDelay, cancellationToken).ConfigureAwait(false);
 
         _ = SetForegroundWindow(window);
         options.Curtain?.Uncover();
     }
 
     /// <summary>
-    /// Until the desktop is up: the curtain covers the window whenever the guest's screen is
-    /// QEMU's placeholder or black - a mode change, the gap between the splash and the desktop.
-    /// The placeholder is caught the moment SDL resizes the window for it; screendumps catch
-    /// black and tell when the picture is back.
+    /// Until the desktop is up: the curtain covers the window whenever SDL shows QEMU's
+    /// placeholder - a mode change - and, after a restart, from the reset until the guest draws
+    /// again.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Up to 0.1.46 screendumps every 150-400 ms also covered black frames and told when the
+    /// picture was back, for as long as the guard ran - through the storage password screen and,
+    /// without "desktop", the session. The guard no longer looks at the screen (see
+    /// <see cref="ScreendumpGate"/>): the placeholder is caught by the hook the moment SDL
+    /// resizes the window for it and the curtain lifts <see cref="PlaceholderHold"/> later; black
+    /// frames between the splash, the storage screen and the desktop are seen as they are.
+    /// </para>
+    /// <para>
+    /// After a restart the curtain lifts on the guest's "frame", as the window opened at the
+    /// first start; for an image without signals on its first picture, the only looks the gate
+    /// still allows then; and in any case after <see cref="RestartCoverLimit"/>.
+    /// </para>
+    /// </remarks>
     private static async Task GuardBootAsync(
         IQemuProcess process,
         ShownWindow shown,
@@ -216,6 +244,7 @@ internal static partial class QemuWindowManager
                 lock (shown)
                 {
                     shown.Covered = true;
+                    shown.CoveredAt = DateTime.UtcNow;
                     curtain.Cover(display);
                 }
             };
@@ -225,9 +254,9 @@ internal static partial class QemuWindowManager
         {
             // With DexTor OS's signals the guard lasts until "desktop" - the storage screen in
             // between may wait for the operator's password as long as it takes; without them, the
-            // boot phase. Dark frames between the splash, the storage screen and the desktop
-            // (Cage starting, mutter taking the display, GNOME Shell's #282828) are covered.
-            // A restart of the guest starts the count again (CoverGuestRestart).
+            // boot phase. It only follows the hook and the signals; it takes no screendumps but
+            // those the gate allows while a restart is covered. A restart of the guest starts the
+            // count again (CoverGuestRestart).
             bool Booting() => options.Signals?.Invoke() is { } guest
                 ? !guest.DesktopReady && DateTime.UtcNow - shown.Started < DesktopWaitLimit
                 : DateTime.UtcNow - shown.Started < BootPhase;
@@ -250,21 +279,18 @@ internal static partial class QemuWindowManager
                     }
                 }
 
-                var screen = await guestScreen(CancellationToken.None).ConfigureAwait(false);
+                // The screen is looked at only while a restart is covered, and the gate allows
+                // that only for an image without signals, up to its splash.
+                bool awaiting;
+                lock (shown) awaiting = shown.AwaitingFrame && shown.Covered;
+                var screen = awaiting ? await guestScreen(CancellationToken.None).ConfigureAwait(false) : GuestScreen.Unknown;
                 var framed = options.Signals?.Invoke() is { FrameReady: true };
-                if (options.Curtain is { } shade && options.Display is { } area)
+                if (options.Curtain is { } shade)
                 {
                     lock (shown)
                     {
-                        if (screen is GuestScreen.Placeholder or GuestScreen.Blank && !shown.Covered)
+                        if (ShouldLiftCurtain(shown.Covered, shown.AwaitingFrame, shown.CoveredAt, shown.Started, screen, framed, DateTime.UtcNow))
                         {
-                            shown.Covered = true;
-                            shade.Cover(area);
-                        }
-                        else if (shown.Covered && (screen == GuestScreen.Picture || (shown.AwaitingFrame && framed)))
-                        {
-                            // After a restart the guest's "frame" lifts the curtain, as it opened
-                            // the window at the first start.
                             shown.Covered = false;
                             shown.AwaitingFrame = false;
                             _ = SetForegroundWindow(shown.Window);
@@ -273,7 +299,7 @@ internal static partial class QemuWindowManager
                     }
                 }
 
-                // Close looks while the boot moves; easier ones while the storage screen waits.
+                // Close checks while the boot moves; easier ones while the storage screen waits.
                 await Task.Delay(DateTime.UtcNow - shown.Started < BootPhase ? 150 : 400).ConfigureAwait(false);
             }
         }
@@ -297,10 +323,35 @@ internal static partial class QemuWindowManager
     }
 
     /// <summary>
+    /// Whether the boot guard lifts the curtain now.
+    /// </summary>
+    /// <param name="covered">The curtain is over the window.</param>
+    /// <param name="awaitingFrame">It was put there by a restart, and the guest has not drawn since.</param>
+    /// <param name="coveredAt">When the placeholder was last seen.</param>
+    /// <param name="restartedAt">When the guarded boot began.</param>
+    /// <param name="screen">What a look found; <see cref="GuestScreen.Unknown"/> when there was none.</param>
+    /// <param name="framed">DexTor OS has said "frame" in this boot.</param>
+    internal static bool ShouldLiftCurtain(
+        bool covered,
+        bool awaitingFrame,
+        DateTime coveredAt,
+        DateTime restartedAt,
+        GuestScreen screen,
+        bool framed,
+        DateTime now)
+    {
+        if (!covered) return false;
+        if (awaitingFrame) return framed || screen == GuestScreen.Picture || now - restartedAt >= RestartCoverLimit;
+        return now - coveredAt >= PlaceholderHold;
+    }
+
+    /// <summary>
     /// DexTor OS restarted from inside (QMP RESET): QEMU resets the guest in place, so its
     /// window goes through the firmware, the kernel and the splash again. The curtain covers
-    /// it from that moment until the guest draws again - its "frame" or a picture - and the
-    /// boot guard runs again until "desktop", as at the first start.
+    /// it from that moment until the guest draws again - its "frame", or for an image without
+    /// signals a picture - for at most <see cref="RestartCoverLimit"/>, and the boot guard runs
+    /// again until "desktop", as at the first start. The restart itself is told to the
+    /// <see cref="ScreendumpGate"/> by the session host, before the guest's signals are reset.
     /// </summary>
     /// <remarks>
     /// Nothing happens when the window was never shown: a restart before the first reveal is
@@ -320,6 +371,7 @@ internal static partial class QemuWindowManager
         lock (shown)
         {
             shown.Started = DateTime.UtcNow;
+            shown.CoveredAt = shown.Started;
             shown.AwaitingFrame = true;
             if (options.Curtain is { } curtain && options.Display is { } display)
             {
@@ -352,6 +404,9 @@ internal static partial class QemuWindowManager
 
         /// <summary>The curtain is over the window.</summary>
         public bool Covered { get; set; }
+
+        /// <summary>When the curtain last came over the window.</summary>
+        public DateTime CoveredAt { get; set; }
 
         /// <summary>The guest restarted and has not said "frame" since.</summary>
         public bool AwaitingFrame { get; set; }

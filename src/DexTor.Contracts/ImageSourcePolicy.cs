@@ -1,6 +1,6 @@
 namespace DexTor.Contracts;
 
-/// <summary>Where the launcher may fetch the DexTor OS image, its .sha256 and its .sig from.</summary>
+/// <summary>Where the launcher may fetch the DexTor OS image, its release statement and the statement's signature from.</summary>
 /// <remarks>
 /// The image's address comes from lastversion.link on the server, and the code used to follow
 /// any http or https address written there. The privacy policy and the Store listing say the

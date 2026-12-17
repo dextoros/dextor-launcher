@@ -38,7 +38,7 @@ public sealed class DataPartitionFormatTests
 
     private sealed class NoWriter : IHybridDiskWriter
     {
-        public Task<HybridGptLayout> WriteAsync(string imagePath, int diskNumber, long diskCapacityBytes, IProgress<long>? progress = null, bool verify = true, CancellationToken cancellationToken = default) =>
+        public Task<HybridGptLayout> WriteAsync(Stream image, int diskNumber, long diskCapacityBytes, IProgress<long>? progress = null, bool verify = true, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("Not used.");
     }
 
@@ -320,30 +320,43 @@ public sealed class DataPartitionFormatTests
             .Should().Be(UsbProvisioningFailure.DeviceBusy, "busy keeps its own meaning");
     }
     [Fact]
-    public void TheJournalStaysInTheUsersOwnDexTorFolder()
+    public async Task TheJournalIsHandedToTheLauncherAndNeverWrittenByTheElevatedProcess()
     {
-        HybridUsbProvisioner.JournalDirectory.Should().Be(DexTorStorage.Journal);
+        // The provisioner is an administrator; the journal belongs in the user's folder,
+        // where a planted link could redirect its writes. It reports entries instead.
+        var entries = new List<UsbProvisioningJournalEntry>();
+        var request = Request();
+
+        await new HybridUsbProvisioner(new Inventory(null), new DiskPart(true), new NoWriter(), journal: entries.Add)
+            .ExecuteAsync(request);
+
+        entries.Should().NotBeEmpty();
+        entries[0].Text.Should().StartWith("provisioner ");
+        entries[0].State.Should().BeNull("the first line only says which build wrote the journal");
+        entries.Should().Contain(entry => entry.Text == "stage:Validating");
+        typeof(HybridUsbProvisioner).GetProperty("JournalDirectory").Should().BeNull("there is no folder for it to write a journal to");
     }
 
     [Fact]
     public async Task TheJournalDoesNotNameTheWindowsUser()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "dextor-journal-" + Guid.NewGuid().ToString("N"));
-        var original = HybridUsbProvisioner.JournalDirectory;
-        HybridUsbProvisioner.JournalDirectory = directory;
-        try
-        {
-            var request = Request();
-            await new HybridUsbProvisioner(new Inventory(null), new DiskPart(true), new NoWriter()).ExecuteAsync(request);
+        var entries = new List<UsbProvisioningJournalEntry>();
 
-            var journal = File.ReadAllText(Path.Combine(directory, $"{request.RequestId:N}.log"));
-            journal.Should().Contain("provisioner ");
-            journal.Should().NotContain(Environment.UserName, "the privacy policy says no user name is collected");
-        }
-        finally
-        {
-            HybridUsbProvisioner.JournalDirectory = original;
-            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-        }
+        await new HybridUsbProvisioner(new Inventory(null), new DiskPart(true), new NoWriter(), journal: entries.Add)
+            .ExecuteAsync(Request());
+
+        var journal = string.Join('\n', entries.Select(entry => entry.Text + " " + entry.Detail));
+        journal.Should().Contain("provisioner ");
+        journal.Should().NotContain(Environment.UserName, "the privacy policy says no user name is collected");
+    }
+
+    [Fact]
+    public async Task AJournalThatCannotBeDeliveredNeverInterruptsTheWork()
+    {
+        var result = await new HybridUsbProvisioner(
+            new Inventory(null), new DiskPart(true), new NoWriter(), journal: _ => throw new IOException("The pipe is broken."))
+            .ExecuteAsync(Request());
+
+        result.Status.Should().Be(UsbProvisioningStatus.Rejected);
     }
 }

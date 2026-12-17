@@ -32,6 +32,23 @@ public static class QmpShutdownEvidence
     public const string BlockIoErrorEvent = "BLOCK_IO_ERROR";
 
     private const string GuestShutdownReason = "guest-shutdown";
+    private const string GuestResetReason = "guest-reset";
+
+    /// <summary>
+    /// Under <c>-no-reboot</c>, the guest asked to restart: SHUTDOWN with reason
+    /// <c>guest-reset</c>, after which QEMU exits. It is a request to boot again, never
+    /// evidence of an orderly stop (<see cref="Classify"/> keeps it host-initiated): a triple
+    /// fault reads the same, which is why restarts are counted for a loop.
+    /// </summary>
+    public static bool IsGuestRestart(QmpEvent qmpEvent)
+    {
+        ArgumentNullException.ThrowIfNull(qmpEvent);
+        return string.Equals(qmpEvent.Event, ShutdownEvent, StringComparison.Ordinal)
+            && qmpEvent.Data is { ValueKind: JsonValueKind.Object } data
+            && data.TryGetProperty("reason", out var reason)
+            && reason.ValueKind == JsonValueKind.String
+            && string.Equals(reason.GetString(), GuestResetReason, StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// Classifies one event, or returns <see cref="GuestShutdownEvidence.None"/> when the

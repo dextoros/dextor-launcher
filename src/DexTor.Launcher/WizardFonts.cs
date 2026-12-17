@@ -33,9 +33,9 @@ internal static partial class WizardFonts
         // Device pixels of the wizard's own scale (WizardDesign.Scale), not points of the
         // display's: the scale is capped so the window fits small screens, and the text with it.
         var points = pixels * WizardDesign.Scale;
-        if (Cjk)
+        if (ScriptFamilyName is { } script)
         {
-            return new Font(CjkFamilyName, points, weight >= 600 ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+            return new Font(script, points, weight >= 600 ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
         }
 
         if (Families.TryGetValue(Normalize(weight), out var family) && family is not null)
@@ -49,7 +49,7 @@ internal static partial class WizardFonts
     }
 
     /// <summary>The family for outlines (<see cref="System.Drawing.Drawing2D.GraphicsPath.AddString(string, FontFamily, int, float, PointF, StringFormat)"/>).</summary>
-    internal static FontFamily Family(int weight = 600) => Cjk ? new FontFamily(CjkFamilyName) :
+    internal static FontFamily Family(int weight = 600) => ScriptFamilyName is { } script ? new FontFamily(script) :
         Families.TryGetValue(Normalize(weight), out var family) && family is not null
             ? family
             : new FontFamily(weight >= 600 ? "Segoe UI Semibold" : "Segoe UI");
@@ -61,17 +61,68 @@ internal static partial class WizardFonts
     /// </summary>
     internal const string CjkFamilyName = "Microsoft YaHei UI";
 
-    /// <summary>Set while the wizard speaks a CJK language; every font made then is <see cref="CjkFamilyName"/>.</summary>
-    internal static bool Cjk { get; private set; }
+    /// <summary>The Windows UI face for Japanese: kana and kanji, with Latin letters of its own.</summary>
+    internal const string JapaneseFamilyName = "Yu Gothic UI";
+
+    /// <summary>The Windows UI face for Korean: Hangul, with Latin letters of its own.</summary>
+    internal const string KoreanFamilyName = "Malgun Gothic";
+
+    /// <summary>The Windows UI face for Hindi: Devanagari, with Latin letters of its own.</summary>
+    internal const string DevanagariFamilyName = "Nirmala UI";
+
+    /// <summary>
+    /// The face for Vietnamese. Inter has the letters, but drawn glyph by glyph through GDI its
+    /// stacked capitals lose a mark: U+1ED4 came out as U+00D4, U+1EBE as U+00CA. Segoe UI draws them whole.
+    /// </summary>
+    internal const string VietnameseFamilyName = "Segoe UI";
+
+    /// <summary>
+    /// The face of a language Inter cannot draw well - Chinese, Japanese, Korean, Hindi,
+    /// Vietnamese - or null for the languages Inter draws (Latin, Cyrillic, Turkish).
+    /// </summary>
+    internal static string? ScriptFamilyFor(string? language)
+    {
+        if (string.IsNullOrWhiteSpace(language)) return null;
+        var code = language.Split('-')[0].ToLowerInvariant();
+        return code switch
+        {
+            "zh" => CjkFamilyName,
+            "ja" => JapaneseFamilyName,
+            "ko" => KoreanFamilyName,
+            "hi" => DevanagariFamilyName,
+            "vi" => VietnameseFamilyName,
+            _ => null
+        };
+    }
+
+    /// <summary>The face every font is made in while the wizard speaks a language Inter cannot draw; null for Inter.</summary>
+    internal static string? ScriptFamilyName { get; private set; }
+
+    /// <summary>
+    /// The culture of the wizard's language, for upper-casing its captions. Windows' own format
+    /// locale must not decide that: under a Turkish one "install" would be upper-cased with a dotted capital I (U+0130).
+    /// </summary>
+    internal static System.Globalization.CultureInfo TextCulture { get; private set; } = CultureOf(null);
+
+    private static System.Globalization.CultureInfo CultureOf(string? language)
+    {
+        try
+        {
+            return System.Globalization.CultureInfo.GetCultureInfo(string.IsNullOrWhiteSpace(language) ? "en" : language);
+        }
+        catch (System.Globalization.CultureNotFoundException)
+        {
+            return System.Globalization.CultureInfo.InvariantCulture;
+        }
+    }
 
     /// <summary>Picks the face for <paramref name="language"/>; true when that changed it.</summary>
     internal static bool UseLanguage(string? language)
     {
-        var cjk = language is not null && (language.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
-            || language.StartsWith("ja", StringComparison.OrdinalIgnoreCase)
-            || language.StartsWith("ko", StringComparison.OrdinalIgnoreCase));
-        if (cjk == Cjk) return false;
-        Cjk = cjk;
+        TextCulture = CultureOf(language);
+        var script = ScriptFamilyFor(language);
+        if (script == ScriptFamilyName) return false;
+        ScriptFamilyName = script;
         return true;
     }
 
@@ -83,7 +134,8 @@ internal static partial class WizardFonts
     {
         var name = font.FontFamily.Name;
         int weight;
-        if (name == CjkFamilyName) weight = font.Bold ? 600 : 400;
+        // A script face marks 600 as bold; Inter's own fallback is "Segoe UI Semibold", never bold.
+        if (name is CjkFamilyName or JapaneseFamilyName or KoreanFamilyName or DevanagariFamilyName or VietnameseFamilyName) weight = font.Bold ? 600 : 400;
         else if (name.StartsWith("Inter", StringComparison.Ordinal)) weight = name.EndsWith("SemiBold", StringComparison.Ordinal) ? 600 : name.EndsWith("Medium", StringComparison.Ordinal) ? 500 : 400;
         else if (name.StartsWith("Segoe UI", StringComparison.Ordinal)) weight = name.EndsWith("Semibold", StringComparison.Ordinal) ? 600 : 400;
         else return null;

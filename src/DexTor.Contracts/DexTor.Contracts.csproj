@@ -9,6 +9,8 @@
   <ItemGroup>
     <ProjectReference Include="..\\DexTor.Domain\\DexTor.Domain.csproj" />
     <EmbeddedResource Include="..\..\runtime\qemu-manifest.json" LogicalName="DexTor.Contracts.qemu-manifest.json" />
+    <!-- SHA-256 of every file of the unpacked runtime; see QemuRuntimePins. -->
+    <EmbeddedResource Include="..\..\runtime\qemu-runtime-pins.json" LogicalName="DexTor.Contracts.qemu-runtime-pins.json" />
   </ItemGroup>
 
   <ItemGroup>

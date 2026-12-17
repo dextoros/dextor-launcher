@@ -186,7 +186,13 @@ public sealed class SessionHostRequestTests : IDisposable
     [InlineData("pl", "pl_PL.UTF-8")]
     [InlineData("tr", "tr_TR.UTF-8")]
     [InlineData("zh-CN", "zh_CN.UTF-8")]
-    [InlineData("ja", null)]
+    [InlineData("id", "id_ID.UTF-8")]
+    [InlineData("it", "it_IT.UTF-8")]
+    [InlineData("vi", "vi_VN.UTF-8")]
+    [InlineData("hi", "hi_IN.UTF-8")]
+    [InlineData("ja", "ja_JP.UTF-8")]
+    [InlineData("ko", "ko_KR.UTF-8")]
+    [InlineData("nl", null)]
     [InlineData(null, null)]
     public void TheWizardsLanguageBecomesTheGuestsLocale(string? language, string? expected)
     {
@@ -241,6 +247,21 @@ public sealed class SessionHostRequestTests : IDisposable
         arguments.Any(argument => argument.StartsWith("name=opt/org.dextoros/timezone,string=", StringComparison.Ordinal)).Should().Be(passed);
         arguments.Should().NotContain("name=opt/org.dextoros/timezone,string=");
         arguments.Should().NotContain("-rtc");
+    }
+
+    [Theory]
+    [InlineData(true, "on")]
+    [InlineData(false, "off")]
+    [InlineData(null, null)]
+    public void WindowsNumLockBecomesOnOrOffAndAnUnreadableStateIsNotPassed(bool? numLockOn, string? expected)
+    {
+        SessionHostService.ToGuestNumLock(numLockOn).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ThisComputersNumLockIsReadAsOnOrOff()
+    {
+        SessionHostService.ToGuestNumLock(HostKeyboard.NumLockOn()).Should().BeOneOf("on", "off");
     }
 
     [Fact]

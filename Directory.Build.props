@@ -24,4 +24,16 @@
   <ItemGroup>
     <AssemblyMetadata Include="DexTorChannel" Value="$(DexTorChannel)" />
   </ItemGroup>
+  <!--
+    Every DLL the code calls by name is a Windows one, so each is looked for in System32
+    and nowhere else. Without this a P/Invoke by bare name ("dwmapi.dll", "winmm.dll") is
+    searched for beside the assembly and the program first, and the portable launcher
+    usually sits in Downloads. SystemToolPathConventionTests keeps the attribute in place.
+  -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.InteropServices.DefaultDllImportSearchPathsAttribute">
+      <_Parameter1>System.Runtime.InteropServices.DllImportSearchPath.System32</_Parameter1>
+      <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
+    </AssemblyAttribute>
+  </ItemGroup>
 </Project>

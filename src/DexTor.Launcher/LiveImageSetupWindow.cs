@@ -206,7 +206,9 @@ internal sealed class LiveImageSetupWindow : Form
                 _inspection.SourceUrl,
                 _inspection.LocalImagePath,
                 _inspection.SourceSha256,
-                _inspection.SourceSizeBytes);
+                _inspection.SourceSizeBytes,
+                SignatureBase64: _inspection.SignatureBase64,
+                StatementBase64: _inspection.StatementBase64);
             ShowReady();
             return;
         }

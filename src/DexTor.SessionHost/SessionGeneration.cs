@@ -55,6 +55,24 @@ internal sealed class SessionGeneration(
     /// <summary>The last storage error QEMU reported, if any.</summary>
     public string? LastError { get; set; }
 
+    private volatile bool _endRequested;
+
+    /// <summary>The operator stopped or ejected, or the stick left: a restart asked by the guest is not carried out.</summary>
+    public bool EndRequested
+    {
+        get => _endRequested;
+        set => _endRequested = value;
+    }
+
+    private volatile bool _guestAskedRestart;
+
+    /// <summary>The guest asked to restart (SHUTDOWN guest-reset under -no-reboot): this QEMU ends and a new one is started.</summary>
+    public bool GuestAskedRestart
+    {
+        get => _guestAskedRestart;
+        set => _guestAskedRestart = value;
+    }
+
     /// <summary>Raised for each finalization stage, for progress reporting.</summary>
     public Action<SessionFinalizationStage>? StageObserver { get; set; }
 

@@ -659,6 +659,12 @@ public sealed class CreatorActionServiceTests
     [InlineData("C:\\\\not-a-real-file.img")]
     [InlineData("https://example.com/release/system.img")]
     [InlineData("http://dextoros.com/release/system.img")]
+    // A share or a device path is refused without being touched: asking a server whether the
+    // file exists would already log this account on to it.
+    [InlineData(@"\\server.invalid\share\system.img")]
+    [InlineData("file://server.invalid/share/system.img")]
+    [InlineData(@"\\?\C:\Windows\win.ini")]
+    [InlineData(@"\\.\C:\Windows\win.ini")]
     public void TryGetReleaseConfigFromEnvironmentReturnsErrorWhenInvalidSource(string invalidSource)
     {
         lock (ReleaseEnvLock)

@@ -26,6 +26,7 @@ public sealed class SessionOwnershipLifecycleTests : IDisposable
     private readonly SessionJournal _journal;
     private readonly string _dataImage;
     private readonly QemuStandIn _standIn;
+    private readonly SessionTrust _trust;
     private const string RequestId = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 
     public SessionOwnershipLifecycleTests()
@@ -55,16 +56,18 @@ public sealed class SessionOwnershipLifecycleTests : IDisposable
 
         // A real executable, started by the production launcher into the production job.
         _standIn = QemuStandIn.Install(_runtime, _manifest);
+        // The stick as creation leaves it: the image's release signature beside the image.
+        _trust = FixtureTrust.SignStick(_usb);
     }
 
     private DexTorSessionIdentity Identity => DexTorSessionIdentity.ForDataImage(_dataImage);
 
     /// <summary>The production path: nothing about starting QEMU is substituted.</summary>
-    private SessionHostService CreateService() => new(null, _runtime, _manifest, _journalPath, null);
+    private SessionHostService CreateService() => new(null, _runtime, _manifest, _journalPath, null, trust: _trust);
 
     private SessionHostService CreateService(
         Func<QemuLaunchPlan, QemuJobObject, CancellationToken, IQemuProcess> startProcess) =>
-        new(null, _runtime, _manifest, _journalPath, startProcess);
+        new(null, _runtime, _manifest, _journalPath, startProcess, trust: _trust);
 
     /// <summary>
     /// True when no process anywhere currently owns this device's session.
@@ -248,7 +251,7 @@ public sealed class SessionOwnershipLifecycleTests : IDisposable
         _journal.Write(new SessionJournalEntry(Guid.NewGuid(), "running"));
         using var orphan = AbandonOwnership();
         var logger = new CapturingLogger();
-        await using var service = new SessionHostService(logger, _runtime, _manifest, _journalPath, (_, _, _) => null!);
+        await using var service = new SessionHostService(logger, _runtime, _manifest, _journalPath, (_, _, _) => null!, trust: _trust);
 
         var action = () => service.StartAsync(_usb);
         await action.Should().ThrowAsync<InvalidOperationException>();
@@ -318,27 +321,78 @@ public sealed class SessionOwnershipLifecycleTests : IDisposable
     }
 
     [Fact]
-    public async Task ARestartFromInsideKeepsTheSameSessionClaimAndQemu()
+    public async Task ARestartFromInsideEndsQemuAndTheLauncherStartsItAgainOnTheSameStick()
     {
         await using var service = CreateService();
         await service.StartAsync(_usb);
         var processId = _standIn.ReadProcessId();
 
-        // QEMU without -no-reboot reports RESET and runs on; the guest boots again in it.
+        // Under -no-reboot the guest's restart is SHUTDOWN guest-reset and QEMU ends; a reset
+        // in place left the guest paused or blank under WHPX.
         _standIn.RestartGuest();
 
         (await WaitUntilAsync(() => service.GuestRestarts == 1)).Should().BeTrue();
-        service.State.Should().Be(SessionState.Running, "a restart is not the end of the session");
+        (await WaitUntilAsync(() => ProcessHasTerminated(processId))).Should().BeTrue("the QEMU that was asked to restart ends");
+        (await WaitUntilAsync(() => !service.IsRestartingGuest && service.State == SessionState.Running)).Should().BeTrue(
+            "the launcher starts DexTor OS again by itself");
+        var restartedId = _standIn.ReadProcessId();
+        restartedId.Should().NotBe(processId, "a new QEMU runs the new boot");
+        ProcessHasTerminated(restartedId).Should().BeFalse();
+        _standIn.ReadReport().Arguments.Should().Contain("-no-reboot");
         service.LastError.Should().BeNull("nothing went wrong, so the launcher has nothing to report");
-        ProcessHasTerminated(processId).Should().BeFalse("the guest resets inside the same QEMU");
-        OwnershipIsFree().Should().BeFalse("the device stays claimed across the restart: no second session can start on it");
+        service.EndedByGuestShutdown.Should().BeFalse("the session goes on");
+        OwnershipIsFree().Should().BeFalse("the device is claimed again for the new QEMU");
         ReadJournal().GetProperty("state").GetString().Should().Be("running");
 
-        // The session ends as any other does, once, with the guest's own shutdown as evidence.
         var report = await service.StopAsync();
         report.WriterTermination.Should().Be(WriterTerminationResult.Confirmed);
-        report.GuestShutdown.Should().Be(GuestShutdownEvidence.ObservedGuestInitiated);
         OwnershipIsFree().Should().BeTrue();
+        service.GuestRestarts.Should().Be(1, "the count survives the new QEMU, so a restart loop is still seen");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStopOrEjectAskedWhileDexTorRestartsStartsNothingAgainAndPutsTheCurtainAway(bool eject)
+    {
+        // The stick is never really ejected: the device is not resolved, so nothing is removed.
+        await using var service = new SessionHostService(null, _runtime, _manifest, _journalPath, null,
+            resolver: FakeDeviceResolver.Refusing("test stick"), remover: new FakeDeviceRemover(default), trust: _trust);
+        var curtain = new RecordingCurtain();
+        service.BootCurtain = curtain;
+        service.Display = new VmDisplay(1920, 1050, 100, 0, 0, 1920, 1080);
+        await service.StartAsync(_usb);
+        var processId = _standIn.ReadProcessId();
+
+        _standIn.RestartGuest();
+        (await WaitUntilAsync(() => curtain.Covers > 0)).Should().BeTrue("the screen is covered as soon as the guest asks to restart");
+        if (eject) await service.EjectAsync(_usb);
+        else await service.StopAsync();
+
+        service.IsRestartingGuest.Should().BeFalse("a stop waits for the restart to unwind");
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        service.State.Should().BeOneOf([SessionState.SafeToEject, SessionState.Idle], "the operator's stop outranks the restart: nothing runs");
+        _standIn.ReadProcessId().Should().Be(processId, "no new QEMU was started");
+        curtain.Covering.Should().BeFalse("nothing is left over the screen");
+        (await WaitUntilAsync(OwnershipIsFree)).Should().BeTrue();
+    }
+
+    private sealed class RecordingCurtain : IBootCurtain
+    {
+        private int _covers;
+        private volatile bool _covering;
+
+        public int Covers => Volatile.Read(ref _covers);
+
+        public bool Covering => _covering;
+
+        public void Cover(VmDisplay display)
+        {
+            Interlocked.Increment(ref _covers);
+            _covering = true;
+        }
+
+        public void Uncover() => _covering = false;
     }
 
     [Fact]
@@ -364,6 +418,8 @@ public sealed class SessionOwnershipLifecycleTests : IDisposable
 
         for (var restart = 1; restart <= SessionHostService.RestartLoopLimit; restart++)
         {
+            // Each restart is asked of the QEMU running then: the one the launcher started again.
+            (await WaitUntilAsync(() => !service.IsRestartingGuest && service.State == SessionState.Running)).Should().BeTrue();
             _standIn.RestartGuest();
             (await WaitUntilAsync(() => service.GuestRestarts == restart)).Should().BeTrue();
         }

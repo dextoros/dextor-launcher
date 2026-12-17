@@ -16,42 +16,33 @@ public sealed class VmPrelaunchGateTests : IDisposable
         Directory.CreateDirectory(_root);
     }
 
-    [Fact]
-    public void ResolveSystemImagePrefersVerifiedTemporaryCopy()
-    {
-        var preferred = WriteFile("cached.iso", "verified-image");
-        var fallback = WriteFile("usb.img", "verified-image");
-        var request = CreateRequest(preferred, fallback, Sha256(preferred));
-
-        var result = VmPrelaunchGate.ResolveSystemImage(request);
-
-        result.Path.Should().Be(Path.GetFullPath(preferred));
-        result.Location.Should().Be(SystemImageLocation.TemporaryCache);
-    }
+    // Which copy of the system image is started - the cached one, the stick's, or none - is
+    // covered where it is now decided: DexTor.Launcher.Tests/SystemImageTrustTests.cs.
 
     [Fact]
-    public void ResolveSystemImageUsesUsbWhenTemporaryCopyIsCorrupt()
+    public void ValidateRuntimeWithPinsRefusesAFileChangedInPlace()
     {
-        var preferred = WriteFile("cached.iso", "corrupt");
-        var fallback = WriteFile("usb.img", "verified-image");
-        var request = CreateRequest(preferred, fallback, Sha256(fallback));
+        var runtime = Path.Combine(_root, "runtime");
+        Directory.CreateDirectory(Path.Combine(runtime, "share"));
+        var executable = Path.Combine(runtime, "qemu-system-x86_64.exe");
+        File.WriteAllText(executable, "qemu");
+        File.WriteAllText(Path.Combine(runtime, "share", "bios.bin"), "bios");
+        // Beside the runtime, as the launcher keeps it: the runtime folder holds the pinned files only.
+        var manifest = Path.Combine(_root, "qemu-manifest.json");
+        File.WriteAllText(manifest, """{"runtime":{"files":["qemu-system-x86_64.exe","share"]}}""");
+        var pins = new QemuRuntimePins("1.0.0", new string('a', 128),
+        [
+            new QemuRuntimePinnedFile("qemu-system-x86_64.exe", 4, Sha256(executable).ToLowerInvariant()),
+            new QemuRuntimePinnedFile("share/bios.bin", 4, Sha256(Path.Combine(runtime, "share", "bios.bin")).ToLowerInvariant())
+        ]);
 
-        var result = VmPrelaunchGate.ResolveSystemImage(request);
+        VmPrelaunchGate.ValidateRuntime(runtime, manifest, pins).Should().Be(Path.GetFullPath(executable));
 
-        result.Path.Should().Be(Path.GetFullPath(fallback));
-        result.Location.Should().Be(SystemImageLocation.UsbFallback);
-    }
-
-    [Fact]
-    public void ResolveSystemImageRejectsWhenNeitherCopyMatches()
-    {
-        var preferred = WriteFile("cached.iso", "corrupt-a");
-        var fallback = WriteFile("usb.img", "corrupt-b");
-        var request = CreateRequest(preferred, fallback, new string('a', 64));
-
-        var action = () => VmPrelaunchGate.ResolveSystemImage(request);
-
-        action.Should().Throw<VmPrelaunchException>();
+        // The same length, other bytes: what a size check alone lets through.
+        File.WriteAllText(executable, "evil");
+        VmPrelaunchGate.ValidateRuntime(runtime, manifest).Should().Be(Path.GetFullPath(executable), "the layout is unchanged");
+        var action = () => VmPrelaunchGate.ValidateRuntime(runtime, manifest, pins);
+        action.Should().Throw<VmPrelaunchException>().WithMessage("*qemu-system-x86_64.exe*");
     }
 
     [Fact]
@@ -124,9 +115,6 @@ public sealed class VmPrelaunchGateTests : IDisposable
     {
         Directory.Delete(_root, recursive: true);
     }
-
-    private SessionStartRequest CreateRequest(string preferred, string fallback, string hash) =>
-        new(Guid.NewGuid(), preferred, fallback, Path.Combine(_root, "data.img"), hash, 4096, 4);
 
     private string WriteFile(string name, string contents)
     {

@@ -41,7 +41,14 @@ public static class CreatorActionService
         string? UsbSystemImagePath = null,
         string? DataImagePath = null,
         string? SystemImageSha256 = null,
-        string? JournalPath = null);
+        string? JournalPath = null,
+        // SHA-256 of data.img as the provisioner read it back from the stick after restoring a
+        // kept Secure Storage; null when nothing was restored.
+        string? RestoredStorageSha256 = null,
+        // True only on positive evidence that the drive was not changed: the elevated provisioner
+        // was never started, or it reported itself that it stopped before its first change.
+        // False is "not known", never "changed" - and never a reason to drop a saved storage.
+        bool UsbProvenUnchanged = false);
 
     public enum CreatorStepStatus
     {
@@ -875,13 +882,20 @@ public static class CreatorActionService
         {
             if (uri.IsFile && !string.IsNullOrWhiteSpace(uri.LocalPath))
             {
+                // A share is refused before it is touched: merely asking whether
+                // \\server\share\image exists would log this account on to that server.
+                if (uri.IsUnc && !string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
                 if (!TryResolveFileUri(uri, out var filePath))
                 {
                     return false;
                 }
 
                 resolvedSource = Path.GetFullPath(filePath);
-                return true;
+                return ReleaseDownloader.IsLocalDrivePath(resolvedSource);
             }
 
             // A release from the web comes from https://dextoros.com only, like the wizard's image.
@@ -893,7 +907,8 @@ public static class CreatorActionService
             return false;
         }
 
-        if (!Path.IsPathRooted(source))
+        // A file on a lettered local drive: no share, no device path, nothing relative.
+        if (!ReleaseDownloader.IsLocalDrivePath(source))
         {
             return false;
         }

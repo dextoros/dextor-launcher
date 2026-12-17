@@ -1,17 +1,23 @@
 name: Close pull requests
 
 # This repository publishes our releases and does not take code changes; see CONTRIBUTING.md.
-# pull_request_target runs with the repository's token but never checks out the pull request.
+# pull_request_target runs with the repository's token but never checks out the pull request:
+# there is no checkout step and no action here, only the gh that the runner already has.
 on:
   pull_request_target:
     types: [opened, reopened]
 
-permissions:
-  pull-requests: write
+permissions: {}
 
 jobs:
   close:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A Dependabot security update stays open as a reminder to us: closing it would tell
+    # Dependabot to stop offering that fix.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    permissions:
+      pull-requests: write
     steps:
       - name: Close with an explanation
         env:

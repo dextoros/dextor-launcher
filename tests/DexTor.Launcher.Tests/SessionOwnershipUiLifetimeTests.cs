@@ -33,6 +33,7 @@ public sealed class SessionOwnershipUiLifetimeTests : IDisposable
     private readonly string _journal;
     private readonly string _dataImage;
     private readonly QemuStandIn _standIn;
+    private readonly SessionTrust _trust;
 
     public SessionOwnershipUiLifetimeTests()
     {
@@ -60,12 +61,14 @@ public sealed class SessionOwnershipUiLifetimeTests : IDisposable
 
         // A real executable, started by the production launcher into the production job.
         _standIn = QemuStandIn.Install(_runtime, _manifest);
+        // The stick as creation leaves it: the image's release signature beside the image.
+        _trust = FixtureTrust.SignStick(_usb);
     }
 
     [Fact]
     public async Task DisposingAndRecreatingTheWindowDoesNotReleaseARunningSession()
     {
-        await using var service = new SessionHostService(null, _runtime, _manifest, _journal, null);
+        await using var service = new SessionHostService(null, _runtime, _manifest, _journal, null, trust: _trust);
         await service.StartAsync(_usb);
         service.State.Should().Be(SessionState.Running);
         var qemuId = _standIn.ReadProcessId();
@@ -100,7 +103,7 @@ public sealed class SessionOwnershipUiLifetimeTests : IDisposable
     [Fact]
     public async Task ShuttingDownTheSessionHostEndsTheWriterAndTheClaimTogether()
     {
-        var service = new SessionHostService(null, _runtime, _manifest, _journal, null);
+        var service = new SessionHostService(null, _runtime, _manifest, _journal, null, trust: _trust);
         await service.StartAsync(_usb);
         var qemuId = _standIn.ReadProcessId();
         OwnershipIsFree().Should().BeFalse();
